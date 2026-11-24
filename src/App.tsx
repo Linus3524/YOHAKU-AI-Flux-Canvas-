@@ -10,7 +10,7 @@
  */
 
 import { rasterizeToPng, specialImageFormat } from './utils/imageFormat';
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { InfiniteCanvas, CanvasApi } from './components/InfiniteCanvas';
 import { ContextMenu } from './components/ContextMenu';
 import { resizeNoteToContent } from './utils/noteSizing';
@@ -22,6 +22,7 @@ import { CrossPlatformModal } from './components/CrossPlatformModal';
 import { BrandKitModal } from './components/BrandKitModal';
 import { ProductMarketingModal } from './components/ProductMarketingModal';
 import { MagicLayerModal } from './components/MagicLayerModal';
+import { ImageDownloadModal } from './components/ImageDownloadModal';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { StyleLibraryPanel } from './components/StyleLibraryPanel';
 import { GeneratedResultsModal } from './components/GeneratedResultsModal';
@@ -41,7 +42,7 @@ import { useAI } from './hooks/useAI';
 import { useEditorTargets } from './hooks/useEditorTargets';
 import { useFilePersistence } from './hooks/useFilePersistence';
 import { useAppAiActions } from './hooks/useAppAiActions';
-import { STYLE_PRESETS, COLORS, isCJK, wrapTextCanvas, loadImage, createShapeDataUrl, restoreOriginalAlpha, getClosestAspectRatio, measureTextVisualBounds, renderImageElementToDataUrl } from './utils/helpers';
+import { STYLE_PRESETS, COLORS, isCJK, wrapTextCanvas, loadImage, createShapeDataUrl, restoreOriginalAlpha, getClosestAspectRatio, measureTextVisualBounds } from './utils/helpers';
 import { atlasModelSupportsTransparency, downloadImageAsBase64, callAtlasImg2Img } from './utils/atlasImage';
 import { cacheImage, getCachedImage, deleteCachedImage } from './utils/imageCache';
 import { SVGExportModal } from './components/SVGExportModal';
@@ -62,8 +63,7 @@ import { GoogleGenAI, Modality, GenerateContentResponse } from "@google/genai";
 const CANVAS_CLIPBOARD_TYPE = 'application/x-yohaku-canvas';
 const CANVAS_CLIPBOARD_SENTINEL = '【YOHAKU 畫布物件】';
 
-/** GIF 動圖與 SVG 向量：下載時要保留原檔，不能經過 Canvas 合成（會變成靜態點陣圖）。 */
-const isAnimatedOrVectorSrc = (src: string) => specialImageFormat(src) !== null;
+/** 生成結果視窗下載時的副檔名（GIF／SVG 保留原格式）。 */
 const downloadExtForSrc = (src: string) => {
   const format = specialImageFormat(src);
   return format === 'gif' ? '.gif' : format === 'svg' ? '.svg' : '.png';
@@ -1183,72 +1183,12 @@ const App: React.FC = () => {
       }));
   };
 
-  const downloadImages = useCallback(async (elementIds: string[]) => {
-      const imageEls = elements.filter(
-          el => elementIds.includes(el.id) && (el.type === 'image' || el.type === 'drawing') && (el as any).src
-      );
-      for (let i = 0; i < imageEls.length; i++) {
-          const element = imageEls[i] as any;
-          const hasEffects = !isAnimatedOrVectorSrc(element.src) && (element.shadowEnabled || (element.fade && element.fade.direction !== 'none'));
-          const dataUrl = hasEffects
-              ? await renderImageElementToDataUrl({
-                    src: element.src,
-                    width: element.width,
-                    height: element.height,
-                    shadowEnabled: element.shadowEnabled,
-                    shadowColor: element.shadowColor,
-                    shadowBlur: element.shadowBlur,
-                    shadowOffsetX: element.shadowOffsetX,
-                    shadowOffsetY: element.shadowOffsetY,
-                    fade: element.fade,
-                })
-              : element.src;
-          const link = document.createElement('a');
-          link.href = dataUrl;
-          let filename = element.name ? element.name.trim() : `canvas-image-${i + 1}`;
-          const ext = downloadExtForSrc(dataUrl);
-          if (!filename.toLowerCase().endsWith(ext)) filename = `${filename}${ext}`;
-          link.download = filename;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          if (i < imageEls.length - 1) await new Promise(r => setTimeout(r, 300));
-      }
-  }, [elements]);
-
-  const downloadImage = useCallback(async (elementId: string) => {
-    if (!elementId) return;
-    const element = elements.find(el => el.id === elementId);
-    if (!element || (element.type !== 'image' && element.type !== 'drawing') || !element.src) return;
-
-    const el = element as any;
-    const hasEffects = !isAnimatedOrVectorSrc(element.src) && (el.shadowEnabled || (el.fade && el.fade.direction !== 'none'));
-
-    // 有效果時透過 Canvas 合成（所見即所得），否則直接下載原圖
-    const dataUrl = hasEffects
-        ? await renderImageElementToDataUrl({
-            src: element.src,
-            width: element.width,
-            height: element.height,
-            shadowEnabled: el.shadowEnabled,
-            shadowColor: el.shadowColor,
-            shadowBlur: el.shadowBlur,
-            shadowOffsetX: el.shadowOffsetX,
-            shadowOffsetY: el.shadowOffsetY,
-            fade: (element as ImageElement).fade,
-          })
-        : element.src;
-
-    const link = document.createElement('a');
-    link.href = dataUrl;
-    let filename = element.name ? element.name.trim() : `canvas-image-${Date.now()}`;
-    const ext = downloadExtForSrc(dataUrl);
-    if (!filename.toLowerCase().endsWith(ext)) filename = `${filename}${ext}`;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  }, [elements]);
+  // 右鍵「下載圖片」：開啟下載設定（格式、尺寸、品質）。預設為原始檔案＋原始尺寸，與舊行為相同。
+  const [downloadTargetIds, setDownloadTargetIds] = useState<string[] | null>(null);
+  const downloadTargets = useMemo(() => (downloadTargetIds ?? [])
+      .map(id => elements.find(el => el.id === id))
+      .filter((el): el is ImageElement => !!el && (el.type === 'image' || el.type === 'drawing') && !!(el as ImageElement).src),
+  [downloadTargetIds, elements]);
 
   // GIF／SVG → 靜態 PNG（就地取代，可復原）。之後所有點陣工具都能正常處理。
   const rasterizeImage = useCallback(async (elementId: string) => {
@@ -2066,6 +2006,10 @@ const App: React.FC = () => {
         />
       )}
 
+      {downloadTargetIds && downloadTargets.length > 0 && (
+        <ImageDownloadModal elements={downloadTargets} onClose={() => setDownloadTargetIds(null)} showToast={showToast} />
+      )}
+
       {magicLayerTargetId && (
         <MagicLayerModal
           defaultModel={(generationModel === 'seedream-v5-pro' || generationModel === 'gpt-image-2' || atlasModelSupportsTransparency(generationModel))
@@ -2125,9 +2069,9 @@ const App: React.FC = () => {
             flipHorizontal: handleFlipHorizontal,
             flipVertical: handleFlipVertical,
             changeColor: handleColorChange,
-            downloadImage,
+            downloadImage: (elementId: string) => setDownloadTargetIds([elementId]),
             rasterizeImage,
-            downloadImages,
+            downloadImages: (elementIds: string[]) => setDownloadTargetIds(elementIds),
             copyStyle: handleCopyStyle,
             pasteStyle: (elementIds: string[]) => setStylePasteModal({ targetIds: elementIds }),
             copyTextStyle: handleCopyTextStyle,

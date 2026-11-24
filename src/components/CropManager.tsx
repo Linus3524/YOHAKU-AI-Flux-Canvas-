@@ -191,7 +191,8 @@ export const CropManager: React.FC<CropManagerProps> = ({ element, zoom, onCance
             <div 
                 className="absolute left-1/2 flex flex-col items-center gap-2 pointer-events-auto whitespace-nowrap z-[2001]"
                 style={{ 
-                    top: 'calc(100% + 12px)',
+                    // 間距以螢幕像素計（跟面板一樣做 zoom 補償），縮小畫布時才不會貼到裁剪框
+                    top: `calc(100% + ${16 * Math.min(1 / zoom, 5.5)}px)`,
                     transform: `translateX(-50%) scale(${Math.min(1 / zoom, 5.5)})`,
                     transformOrigin: 'top center',
                 }}

@@ -603,9 +603,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                                             : actions.downloadImage(menuData.elementId!)
                                     )}
                                 >
-                                    {selectionCount > 1
-                                        ? `下載圖片（${selectionCount} 張）`
-                                        : menuFormat === 'gif' ? '下載 GIF 動圖' : menuFormat === 'svg' ? '下載 SVG 向量檔' : '下載圖片'}
+                                    {selectionCount > 1 ? `下載圖片（${selectionCount} 張）…` : '下載圖片…'}
                                 </MenuItem>
                                 {menuFormat && selectionCount <= 1 && (
                                     <MenuItem icon={<Icon name="image" size={15} />} onClick={() => handleAction(() => actions.rasterizeImage(menuData.elementId!))}>

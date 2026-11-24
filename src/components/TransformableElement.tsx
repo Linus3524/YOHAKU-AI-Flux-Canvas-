@@ -2115,7 +2115,8 @@ const getShapePath = (shapeEl: ShapeElement, w: number, h: number) => {
                                 style={{
                                     left: 0,
                                     bottom: 0,
-                                    transform: `translate(0, 100%) scale(${labelScale})`,
+                                    // 與圖片底邊留 8px（螢幕像素）間距，不貼著圖片，也避開選取框角落的把手
+                                    transform: `translate(0, calc(100% + ${8 * labelScale}px)) scale(${labelScale})`,
                                     transformOrigin: 'top left',
                                     zIndex: 9999,
                                 }}
@@ -2125,8 +2126,8 @@ const getShapePath = (shapeEl: ShapeElement, w: number, h: number) => {
                                     color: '#fff',
                                     fontSize: '11px',
                                     fontFamily: 'SF Mono, Menlo, monospace',
-                                    padding: '2px 6px',
-                                    borderRadius: '0 0 4px 4px',
+                                    padding: '2px 7px',
+                                    borderRadius: '6px',
                                     whiteSpace: 'nowrap',
                                     lineHeight: '1.4',
                                     backdropFilter: 'blur(4px)',

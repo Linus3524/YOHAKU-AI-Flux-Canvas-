@@ -352,6 +352,10 @@ export const dataUrlBytes = (dataUrl: string): number => {
     return Math.floor((b64.length * 3) / 4) - padding;
 };
 
+/** 檔名直接用工作區域名稱；只去掉系統不允許的字元，不加時間戳記。 */
+const artboardFileBase = (artboard: ArtboardElement) =>
+    (artboard.artboardName || '').trim().replace(/[\\/:*?"<>|]+/g, '_') || 'artboard';
+
 const triggerDownload = (dataUrl: string, filename: string) => {
     const link = document.createElement('a');
     link.href = dataUrl;
@@ -371,7 +375,7 @@ export const downloadArtboard = async (
         format: settings.format,
         quality: settings.quality,
     });
-    triggerDownload(dataUrl, `${artboard.artboardName || 'artboard'}-${Date.now()}.${EXT[settings.format]}`);
+    triggerDownload(dataUrl, `${artboardFileBase(artboard)}.${EXT[settings.format]}`);
     return dataUrlBytes(dataUrl);
 };
 
@@ -380,13 +384,18 @@ export const downloadMultipleArtboards = async (
     allElements: CanvasElement[],
     settings: ArtboardExportSettings = DEFAULT_EXPORT_SETTINGS,
 ): Promise<void> => {
+    // 同名的工作區域才加序號（第二個起 -2、-3…），其餘維持原名
+    const seen = new Map<string, number>();
     for (let i = 0; i < artboards.length; i++) {
         const artboard = artboards[i];
+        const base = artboardFileBase(artboard);
+        const count = (seen.get(base) ?? 0) + 1;
+        seen.set(base, count);
         const dataUrl = await exportArtboardAsImage(artboard, allElements, settings.scale, {
             format: settings.format,
             quality: settings.quality,
         });
-        triggerDownload(dataUrl, `${artboard.artboardName || 'artboard'}-${i + 1}.${EXT[settings.format]}`);
+        triggerDownload(dataUrl, `${count > 1 ? `${base}-${count}` : base}.${EXT[settings.format]}`);
         if (i < artboards.length - 1) {
             await new Promise(resolve => setTimeout(resolve, 400));
         }
@@ -663,7 +672,7 @@ export const downloadArtboardAsSVG = async (
     const url    = URL.createObjectURL(blob);
     const link   = document.createElement('a');
     link.href     = url;
-    link.download = `${artboard.artboardName || 'artboard'}.svg`;
+    link.download = `${artboardFileBase(artboard)}.svg`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
