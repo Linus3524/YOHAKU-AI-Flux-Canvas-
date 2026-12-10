@@ -7,11 +7,28 @@
  *   純函式回傳結果，toast / setHasApiKey 等 UI 副作用由呼叫端（hook）執行。
  */
 import { GoogleGenAI } from '@google/genai';
+import { sanitizeGeminiImageRequest } from './geminiImageModels';
+
+/**
+ * 全專案唯一的 GoogleGenAI 建構點。
+ * SDK 3.x 起 Gemini Developer API 預設版本由 v1beta 改為 v1；生圖的 imageConfig、
+ * Nano Banana 3 的透明背景／拆層等都在 v1beta，故固定 v1beta，與升級前行為一致。
+ */
+export function newGenAI(apiKey: string): GoogleGenAI {
+    const client = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
+    // 安全網：依模型能力剔除會被拒的參數（例：Nano Banana 3 不收 seed），所有呼叫點自動套用
+    const models = client.models;
+    const gen = models.generateContent.bind(models);
+    const genStream = models.generateContentStream.bind(models);
+    models.generateContent = (params) => gen(sanitizeGeminiImageRequest(params));
+    models.generateContentStream = (params) => genStream(sanitizeGeminiImageRequest(params));
+    return client;
+}
 
 /** 建立 Gemini client；無 key 時丟 MISSING_API_KEY（由 classifyAIError 歸類為 invalid-key） */
 export function createGeminiClient(apiKey?: string | null): GoogleGenAI {
     if (!apiKey) throw new Error('MISSING_API_KEY');
-    return new GoogleGenAI({ apiKey });
+    return newGenAI(apiKey);
 }
 
 export type AIErrorKind =

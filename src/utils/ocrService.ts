@@ -3,7 +3,7 @@
  * Gemini Vision → 語意文字區塊（text + bbox + style）→ TextElement 建立資料
  */
 
-import { GoogleGenAI } from '@google/genai';
+import { newGenAI } from '../ai/geminiClient';
 
 export interface OcrBlock {
     text: string;
@@ -46,7 +46,7 @@ export async function detectTextBlocks(
         throw new Error('本地 OCR 尚未安裝且未提供 Gemini API Key，無法進行文字辨識。');
     }
 
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = newGenAI(apiKey);
     const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
     const mimeType = imageBase64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
 

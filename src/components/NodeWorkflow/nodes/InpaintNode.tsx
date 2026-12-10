@@ -43,6 +43,15 @@ export function InpaintNode({ id, data, selected }: NodeProps) {
       <span className="absolute right-full mr-1.5 top-[105px] text-[9px] text-neutral-500 bg-white px-1">參考</span>
       <div className="px-2 py-1 text-[10px] font-semibold text-neutral-500 uppercase border-b border-black/6">AI 局部重繪</div>
       <div className="p-2 space-y-1.5">
+        <select
+          value={params.engine ?? 'atlas'}
+          onChange={e => updateNodeData(id, { params: { ...params, engine: e.target.value as InpaintParams['engine'] } })}
+          title="Atlas 可帶參考圖；Nano Banana 3 遮罩外像素完全不動（需付費 Gemini Key，不支援參考圖）"
+          className="nodrag w-full border border-neutral-200 bg-neutral-50 px-1.5 py-1 text-[11px] focus:outline-none focus:border-neutral-400"
+        >
+          <option value="atlas">GPT Image 2（Atlas）</option>
+          <option value="nano-banana-3">Nano Banana 3 · 遮罩外不動</option>
+        </select>
         <textarea className="nodrag w-full h-16 resize-none border border-neutral-200 p-1.5 text-[11px]" placeholder="描述塗抹區域要改成什麼…" value={params.prompt ?? ''} onChange={e => updateNodeData(id, { params: { ...params, prompt: e.target.value } })} />
         <div className="nodrag flex items-center gap-1.5">
           <button

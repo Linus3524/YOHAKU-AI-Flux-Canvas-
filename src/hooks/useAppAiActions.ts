@@ -5,6 +5,8 @@ import { cacheImage } from '../utils/imageCache';
 import { birefnetRemoveBg } from '../utils/geminiLayer';
 import { DEFAULT_MAGIC_LAYER_OPTIONS, gptLayerSegment, magicLayerNeedsBackground, type MagicLayerModel, type MagicLayerOptions } from '../utils/gptLayerSplit';
 import type { LayerResult } from '../utils/falImage';
+import { nb3SplitToLayerResults, NB3_MIN_FOREGROUND, NB3_MAX_FOREGROUND } from '../ai/pipelines/nanoBanana3';
+import { GEMINI_IMAGE_MODEL } from '../ai/geminiImageModels';
 import { detectTextBlocks } from '../utils/ocrService';
 import { splitStickerCollectionDetailed } from '../utils/imageProcessing';
 import { rasterizeTextElement } from '../utils/textRasterize';
@@ -115,8 +117,8 @@ export const useAppAiActions = ({
       const el = elements.find(e => e.id === elementId && e.type === 'image') as ImageElement | undefined;
       if (!el) return;
 
-      const selectedModel = options.model || (generationModel === 'seedream-v5-pro' ? 'seedream-v5-pro' : atlasApiKey ? 'gpt-image-2' : 'gemini');
-      if (selectedModel !== 'gemini' && !atlasApiKey) {
+      let selectedModel: MagicLayerModel = options.model || (generationModel === 'seedream-v5-pro' ? 'seedream-v5-pro' : atlasApiKey ? 'gpt-image-2' : 'gemini');
+      if (selectedModel !== 'gemini' && selectedModel !== 'nano-banana-3' && !atlasApiKey) {
           showToast('⚠️ 此分層模型需要 Atlas Cloud Key');
           setShowKeyModal(true);
           return;
@@ -131,6 +133,13 @@ export const useAppAiActions = ({
           showToast('⚠️ 找不到已確認的分層規劃，請重新分析');
           return;
       }
+      // Nano Banana 3 一次最多拆 6 層（含背景）→ 前景超出範圍時改走 Gemini 逐物件分離
+      if (selectedModel === 'nano-banana-3'
+          && (plan.layers.length < NB3_MIN_FOREGROUND || plan.layers.length > NB3_MAX_FOREGROUND)) {
+          showToast(`ℹ️ Nano Banana 3 一次可拆 ${NB3_MIN_FOREGROUND}–${NB3_MAX_FOREGROUND} 個物件，這次 ${plan.layers.length} 個，改用 Gemini 逐物件分離`);
+          selectedModel = 'gemini';
+          options = { ...options, model: 'gemini' };
+      }
       // 透明底的原圖沒有背景可補：直接略過背景層，不佔一次生成、也不會多出一張白底。
       if (options.includeBackground && !(await magicLayerNeedsBackground(el.src, plan.layers))) {
           options = { ...options, includeBackground: false };
@@ -138,7 +147,7 @@ export const useAppAiActions = ({
           showToast('ℹ️ 原圖為透明背景，已略過背景圖層');
       }
       setIsGenerating(true);
-      const modeLabel = selectedModel === 'gpt-image-2.6-sunburst' ? 'GPT Image 2.6 Sunburst' : selectedModel === 'gpt-image-2.6-flare' ? 'GPT Image 2.6 Flare' : selectedModel === 'gpt-image-2.5-sunburst' ? 'GPT Image 2.5 Sunburst' : selectedModel === 'gpt-image-2.5-flare' ? 'GPT Image 2.5 Flare' : selectedModel === 'seedream-v5-pro' ? '即夢 Seedream 5.0 Pro' : selectedModel === 'gpt-image-2' ? 'GPT Image 2' : 'Gemini';
+      const modeLabel = selectedModel === 'nano-banana-3' ? 'Nano Banana 3 原生拆層' : selectedModel === 'gpt-image-2.6-sunburst' ? 'GPT Image 2.6 Sunburst' : selectedModel === 'gpt-image-2.6-flare' ? 'GPT Image 2.6 Flare' : selectedModel === 'gpt-image-2.5-sunburst' ? 'GPT Image 2.5 Sunburst' : selectedModel === 'gpt-image-2.5-flare' ? 'GPT Image 2.5 Flare' : selectedModel === 'seedream-v5-pro' ? '即夢 Seedream 5.0 Pro' : selectedModel === 'gpt-image-2' ? 'GPT Image 2' : 'Gemini';
       showToast(`✨ 魔法分層啟動中（${modeLabel}）...`);
 
       const taskIds = [...(options.includeBackground ? ['background'] : []), ...plan.layers.map(layer => layer.id)];
@@ -203,17 +212,8 @@ export const useAppAiActions = ({
       };
 
       try {
-          const layers = await gptLayerSegment(
-              el.src,
-              effectiveApiKey,
-              selectedModel === 'gemini' ? undefined : atlasApiKey || undefined,
-              falApiKey || undefined,
-              (msg) => showToast(msg),
-              imageModel,
-              selectedModel === 'gemini' ? 'gpt-image-2' : selectedModel,
-              options,
-              {
-                  onLayerComplete: (taskId, layer) => {
+          const callbacks = {
+                  onLayerComplete: (taskId: string, layer: LayerResult) => {
                       completed += 1;
                       const completedElement = createLayerElement(taskId, layer);
                       setElements(prev => prev.map(item => item.id === completedElement.id ? completedElement : item), { addToHistory: false });
@@ -231,8 +231,38 @@ export const useAppAiActions = ({
                       const placeholderId = placeholderIds.get(taskId);
                       if (placeholderId) setElements(prev => prev.filter(item => item.id !== placeholderId), { addToHistory: false });
                   },
-              },
-          );
+          };
+          let layers: LayerResult[];
+          if (selectedModel === 'nano-banana-3') {
+              // 一次拆好 → 依規劃順序逐層回報，放置／標記沿用原本流程
+              const nb3 = await nb3SplitToLayerResults(el.src, { apiKey: effectiveApiKey, model: GEMINI_IMAGE_MODEL.nb3 }, {
+                  labels: plan.layers.map(item => item.labelEn || item.label),
+                  includeBackground: options.includeBackground,
+                  extraHint: options.customInstruction?.trim() || undefined,
+              });
+              const done = new Set<string>();
+              for (const layer of nb3) {
+                  const item = layer.isBackground ? undefined : plan.layers[layer.planIndex ?? -1];
+                  const taskId = layer.isBackground ? 'background' : item?.id;
+                  if (!taskId) continue;
+                  done.add(taskId);
+                  callbacks.onLayerComplete(taskId, { ...layer, name: item?.label ?? layer.name, category: item?.category });
+              }
+              for (const taskId of taskIds) if (!done.has(taskId)) callbacks.onLayerFailed(taskId);
+              layers = nb3;
+          } else {
+              layers = await gptLayerSegment(
+                  el.src,
+                  effectiveApiKey,
+                  selectedModel === 'gemini' ? undefined : atlasApiKey || undefined,
+                  falApiKey || undefined,
+                  (msg) => showToast(msg),
+                  GEMINI_IMAGE_MODEL.flash, // 魔法分層的 Gemini 隔離／補背景固定用 Nano Banana 2.1，不跟生成選單連動
+                  selectedModel === 'gemini' ? 'gpt-image-2' : selectedModel,
+                  options,
+                  callbacks,
+              );
+          }
           if (layers.length === 0) throw new Error('未收到任何圖層');
           const objectCount = layers.filter(l => !l.isBackground).length;
           const hasBg = layers.some(l => l.isBackground);
@@ -259,7 +289,8 @@ export const useAppAiActions = ({
       if (!layerEl || !info || info.items.length === 0) return;
       const source = elements.find(e => e.id === info.sourceId && e.type === 'image') as ImageElement | undefined;
       if (!source) { showToast('⚠️ 找不到分層前的原圖（可能已刪除），無法重做此圖層'); return; }
-      const model = info.model as MagicLayerModel;
+      // Nano Banana 3 是整張一次拆，單層重做改走 Gemini 逐物件分離（結果同樣對位）
+      const model = (info.model === 'nano-banana-3' ? 'gemini' : info.model) as Exclude<MagicLayerModel, 'nano-banana-3'>;
       if (model !== 'gemini' && !atlasApiKey) { showToast('⚠️ 此分層模型需要 Atlas Cloud Key'); setShowKeyModal(true); return; }
       if (!effectiveApiKey) { showToast('⚠️ 重做圖層需要 Gemini API Key'); setShowKeyModal(true); return; }
 
@@ -276,7 +307,7 @@ export const useAppAiActions = ({
               model === 'gemini' ? undefined : atlasApiKey || undefined,
               falApiKey || undefined,
               (msg) => showToast(msg),
-              imageModel,
+              GEMINI_IMAGE_MODEL.flash, // 魔法分層的 Gemini 隔離／補背景固定用 Nano Banana 2.1，不跟生成選單連動
               model === 'gemini' ? 'gpt-image-2' : model,
               {
                   ...DEFAULT_MAGIC_LAYER_OPTIONS,

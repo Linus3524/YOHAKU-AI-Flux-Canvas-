@@ -8,6 +8,7 @@ import { useNodeGraphStore } from '../../../store/nodeGraphStore';
 import { Icon } from '../../Icon';
 import { NODE_IMAGE_MODELS } from '../modelOptions';
 import { atlasModelSupportsTransparency } from '../../../utils/atlasImage';
+import { getActiveGeminiImageModel, getGeminiImageCaps } from '../../../ai/geminiImageModels';
 
 const SIZE_OPTIONS: NonNullable<ImageGenParams['imageSize']>[] = ['1K', '2K', '4K'];
 const RATIO_OPTIONS = ['1:1', '4:3', '3:4', '16:9', '9:16'];
@@ -32,7 +33,10 @@ export function ImageGenNode({ id, data, selected }: NodeProps) {
   const hasResult = useNodeGraphStore(s => !!s.nodeResults[id]);
   const isCollapsed = hasResult && !!params.isCollapsed;
 
-  const supportsAlpha = atlasModelSupportsTransparency(params.model ?? 'gemini');
+  // Gemini 走頂部選的生圖模型：Nano Banana 3 有原生透明、不吃種子碼
+  const geminiCaps = (params.model ?? 'gemini') === 'gemini' ? getGeminiImageCaps(getActiveGeminiImageModel()) : null;
+  const supportsAlpha = geminiCaps ? geminiCaps.nativeTransparency : atlasModelSupportsTransparency(params.model ?? 'gemini');
+  const seedDisabled = !!geminiCaps && !geminiCaps.seed;
 
   const toggleCollapse = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -93,10 +97,11 @@ export function ImageGenNode({ id, data, selected }: NodeProps) {
             <input
               type="number"
               min={0}
-              value={params.seed ?? ''}
+              value={seedDisabled ? '' : (params.seed ?? '')}
+              disabled={seedDisabled}
               onChange={(e) => setParam({ seed: e.target.value === '' ? undefined : Math.max(0, Math.floor(Number(e.target.value))) })}
-              placeholder="種子碼（隨機）"
-              title="固定種子碼可重現相同結果；留空則每次隨機"
+              placeholder={seedDisabled ? '此模型不支援種子碼' : '種子碼（隨機）'}
+              title={seedDisabled ? 'Nano Banana 3 不支援種子碼，每次結果都會不同' : '固定種子碼可重現相同結果；留空則每次隨機'}
               className="nodrag num-no-spin flex-1 min-w-0 border border-neutral-200 px-1.5 py-1 text-[11px] focus:outline-none focus:border-neutral-400 bg-neutral-50"
             />
           </div>

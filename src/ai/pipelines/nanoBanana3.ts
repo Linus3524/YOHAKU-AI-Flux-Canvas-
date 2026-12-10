@@ -1,0 +1,322 @@
+/**
+ * Nano Banana 3 原生能力（純 TypeScript，無 React 依賴）
+ *
+ * 原生放大／遮罩重繪／拆圖層。官方（AI Studio，API Key 用戶）的範例全部走
+ * Interactions API（ai.interactions.create），故這裡照官方範例格式組請求：
+ *  - 圖片輸入：{ type:'image', data, mime_type, annotations:[{ type:'image_metadata', reference_type }] }
+ *  - 輸出：steps 中 type==='model_output' 的 image 區塊，依序（拆層為由下到上）
+ * 這些任務耗時較長（官方建議 ≥300 秒），統一用長逾時。
+ *
+ * 呼叫端先用 getGeminiImageCaps() 確認模型支援，失敗時由呼叫端退回既有流程。
+ */
+import { newGenAI } from '../geminiClient';
+import { GEMINI_IMAGE_MODEL, getGeminiImageCaps } from '../geminiImageModels';
+import { callGeminiWithRetry, hasTransparency, loadImage } from '../../utils/helpers';
+
+const LONG_TIMEOUT_MS = 300_000;
+
+type RefType = 'base_image' | 'mask';
+
+function splitDataUrl(dataUrl: string): { data: string; mime: string } {
+    const [header, data] = dataUrl.split(',');
+    return { data, mime: header.match(/data:(.*?);base64/)?.[1] || 'image/png' };
+}
+
+function imageInput(dataUrl: string, ref?: RefType) {
+    const { data, mime } = splitDataUrl(dataUrl);
+    return {
+        type: 'image' as const,
+        data,
+        mime_type: mime,
+        ...(ref ? { annotations: [{ type: 'image_metadata' as const, reference_type: ref }] } : {}),
+    };
+}
+
+/** 送出一次 Nano Banana 3 Interaction，回傳所有輸出圖（data URL，依回傳順序） */
+async function runImageInteraction(apiKey: string, params: {
+    model?: string;
+    input: any[];
+    responseFormat: Record<string, unknown>;
+    generationConfig?: Record<string, unknown>;
+}): Promise<string[]> {
+    const ai = newGenAI(apiKey);
+    const res: any = await callGeminiWithRetry(() => ai.interactions.create({
+        model: params.model || GEMINI_IMAGE_MODEL.nb3,
+        input: params.input,
+        response_format: { type: 'image', ...params.responseFormat },
+        ...(params.generationConfig ? { generation_config: params.generationConfig } : {}),
+        // 不在 Google 端留存（預設會存 7 天）；這些都是單次任務，不需要接續對話
+        store: false,
+    } as any, { timeout_ms: LONG_TIMEOUT_MS }));
+
+    const out: string[] = [];
+    for (const step of res?.steps ?? []) {
+        if (step?.type !== 'model_output') continue;
+        for (const c of step.content ?? []) {
+            if (c?.type === 'image' && c.data) out.push(`data:${c.mime_type || 'image/png'};base64,${c.data}`);
+        }
+    }
+    if (out.length === 0 && res?.output_image?.data) {
+        out.push(`data:${res.output_image.mime_type || 'image/png'};base64,${res.output_image.data}`);
+    }
+    return out;
+}
+
+function canvasOf(w: number, h: number) {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    return { canvas: c, ctx: c.getContext('2d')! };
+}
+
+// ─────────────────────────── 原生放大 ───────────────────────────
+
+const SIZE_PX: Record<'2K' | '4K' | '8K', number> = { '2K': 2048, '4K': 4096, '8K': 8192 };
+
+/** 依目標長邊挑原生放大檔位；8K 需要 2K 等級輸入，否則退到 4K */
+export function pickUpscaleSize(sourceLongSide: number, factor: number): '2K' | '4K' | '8K' {
+    const need = sourceLongSide * factor;
+    let size: '2K' | '4K' | '8K' = need <= SIZE_PX['2K'] ? '2K' : need <= SIZE_PX['4K'] ? '4K' : '8K';
+    if (size === '8K' && sourceLongSide < 1536) size = '4K';
+    return size;
+}
+
+/**
+ * 原生放大：不需 prompt、不改內容，輸出長邊到 2K／4K／8K。
+ * 來源有透明時要求透明輸出（PNG）。
+ */
+export async function nb3NativeUpscale(
+    src: string,
+    factor: number,
+    engine: { apiKey: string; model?: string },
+): Promise<{ src: string; size: '2K' | '4K' | '8K' }> {
+    const img = await loadImage(src);
+    const size = pickUpscaleSize(Math.max(img.naturalWidth, img.naturalHeight), factor);
+    const transparent = await hasTransparency(src).catch(() => false);
+    const [result] = await runImageInteraction(engine.apiKey, {
+        model: engine.model,
+        input: [imageInput(src)], // 官方規定：放大不可帶文字
+        responseFormat: { image_size: size, mime_type: 'image/png', ...(transparent ? { background: 'transparent' } : {}) },
+        generationConfig: { image_config: { task: 'upscale' } },
+    });
+    if (!result) throw new Error('Nano Banana 3 未回傳放大結果');
+    return { src: result, size };
+}
+
+// ─────────────────────────── 遮罩重繪 ───────────────────────────
+
+/**
+ * 底圖＋黑白遮罩局部重繪（白＝重畫、黑＝保留）。
+ *
+ * 官方限制：底圖需不透明、長邊在 2K 預算內、遮罩為同尺寸無損 PNG 且至少一個白點。
+ * 為了不動到遮罩外的像素，結果只取遮罩範圍（羽化）貼回原始解析度的原圖。
+ *
+ * @param maskSrc 白色＝要改的區域（任意尺寸，會縮放對齊底圖）
+ */
+export async function nb3MaskEdit(
+    baseSrc: string,
+    maskSrc: string,
+    prompt: string,
+    engine: { apiKey: string; model?: string },
+    opts: { featherPx?: number } = {},
+): Promise<string> {
+    const base = await loadImage(baseSrc);
+    const mask = await loadImage(maskSrc);
+    const W = base.naturalWidth, H = base.naturalHeight;
+    const scale = Math.min(1, 2048 / Math.max(W, H));
+    const w = Math.max(1, Math.round(W * scale)), h = Math.max(1, Math.round(H * scale));
+
+    // 底圖：壓成不透明（透明處鋪白）並縮到 2K 預算內
+    const b = canvasOf(w, h);
+    b.ctx.fillStyle = '#ffffff';
+    b.ctx.fillRect(0, 0, w, h);
+    b.ctx.drawImage(base, 0, 0, w, h);
+
+    // 遮罩：同尺寸、二值化（> 127 視為白）
+    const m = canvasOf(w, h);
+    m.ctx.drawImage(mask, 0, 0, w, h);
+    const md = m.ctx.getImageData(0, 0, w, h);
+    let white = 0;
+    for (let i = 0; i < md.data.length; i += 4) {
+        const lum = (md.data[i] + md.data[i + 1] + md.data[i + 2]) / 3;
+        const on = lum > 127 && md.data[i + 3] > 127;
+        if (on) white++;
+        const v = on ? 255 : 0;
+        md.data[i] = md.data[i + 1] = md.data[i + 2] = v;
+        md.data[i + 3] = 255;
+    }
+    if (white === 0) throw new Error('遮罩是空的：請先塗出要重繪的區域');
+    m.ctx.putImageData(md, 0, 0);
+
+    const [edited] = await runImageInteraction(engine.apiKey, {
+        model: engine.model,
+        input: [
+            imageInput(b.canvas.toDataURL('image/png'), 'base_image'),
+            imageInput(m.canvas.toDataURL('image/png'), 'mask'),
+            { type: 'text', text: prompt || 'Fill the masked area so it blends seamlessly with the surrounding image.' },
+        ],
+        responseFormat: { mime_type: 'image/png' },
+    });
+    if (!edited) throw new Error('Nano Banana 3 未回傳重繪結果');
+
+    // 只把遮罩範圍貼回原圖（原解析度），遮罩外完全不動
+    const editedImg = await loadImage(edited);
+    const out = canvasOf(W, H);
+    out.ctx.drawImage(base, 0, 0, W, H);
+    const feather = opts.featherPx ?? Math.max(2, Math.round(Math.max(W, H) / 400));
+    // 遮罩是黑白（不透明），destination-in 需要 alpha → 先轉成羽化的 alpha 遮罩
+    const alphaMask = canvasOf(W, H);
+    alphaMask.ctx.filter = `blur(${feather}px)`;
+    alphaMask.ctx.drawImage(m.canvas, 0, 0, W, H);
+    const ad = alphaMask.ctx.getImageData(0, 0, W, H);
+    for (let i = 0; i < ad.data.length; i += 4) { ad.data[i + 3] = ad.data[i]; }
+    alphaMask.ctx.putImageData(ad, 0, 0);
+    const patch2 = canvasOf(W, H);
+    patch2.ctx.drawImage(editedImg, 0, 0, W, H);
+    patch2.ctx.globalCompositeOperation = 'destination-in';
+    patch2.ctx.drawImage(alphaMask.canvas, 0, 0);
+    out.ctx.drawImage(patch2.canvas, 0, 0);
+    // 原圖本來有透明 → 保留原 alpha（重繪區也跟著原輪廓）
+    if (await hasTransparency(baseSrc).catch(() => false)) {
+        out.ctx.globalCompositeOperation = 'destination-in';
+        out.ctx.drawImage(base, 0, 0, W, H);
+    }
+    return out.canvas.toDataURL('image/png');
+}
+
+// ─────────────────────────── 拆圖層 ───────────────────────────
+
+/** NB3 支援的比例中，與來源最接近的一個（拆層要求全畫布對位，比例要盡量貼近） */
+function closestNb3Ratio(w: number, h: number): string {
+    const caps = getGeminiImageCaps(GEMINI_IMAGE_MODEL.nb3)!;
+    const target = Math.log(w / h);
+    let best = '1:1', bestD = Infinity;
+    for (const r of caps.aspectRatios) {
+        const [a, b] = r.split(':').map(Number);
+        const d = Math.abs(Math.log(a / b) - target);
+        if (d < bestD) { bestD = d; best = r; }
+    }
+    return best;
+}
+
+export interface Nb3LayerResult {
+    /** 由下到上；第 0 層為補好的背景（不透明），其餘為透明主體層 */
+    layers: string[];
+    width: number;
+    height: number;
+}
+
+/**
+ * 一次呼叫拆成全畫布對位圖層（官方：3–6 層，第 0 層為補好的背景）。
+ * 回傳層會縮放回來源像素尺寸，直接疊回畫布即可對齊。
+ */
+export async function nb3DecomposeLayers(
+    src: string,
+    engine: { apiKey: string; model?: string },
+    opts: { layerCount?: number; hint?: string; includeBackground?: boolean } = {},
+): Promise<Nb3LayerResult> {
+    const img = await loadImage(src);
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const n = Math.min(6, Math.max(3, Math.round(opts.layerCount ?? 4)));
+    const prompt = [
+        `Decompose this image into ${n} separate full-canvas registered layers, keeping every element at its EXACT original pixel coordinates, scale and rotation.`,
+        'Layer 0 is the background with the removed subjects naturally inpainted; layers 1+ are the main subjects/elements on fully transparent backgrounds (RGBA), ordered back to front.',
+        'Do not redraw, restyle, recolor or move anything; the layers stacked together must reproduce the original image.',
+        opts.hint ? `Separation guidance: ${opts.hint}` : '',
+    ].filter(Boolean).join(' ');
+
+    const layers = await runImageInteraction(engine.apiKey, {
+        model: engine.model,
+        input: [imageInput(src), { type: 'text', text: prompt }],
+        // 官方：拆層不可設 background=transparent（會讓背景層也變透明）
+        responseFormat: { mime_type: 'image/png', image_size: '2K', aspect_ratio: closestNb3Ratio(W, H) },
+        generationConfig: { thinking_level: 'high' },
+    });
+    if (layers.length < 2) throw new Error('Nano Banana 3 未回傳圖層');
+
+    // 對齊回來源尺寸（模型輸出是 2K 檔位）
+    const resized = await Promise.all(layers.map(async (l) => {
+        const li = await loadImage(l);
+        if (li.naturalWidth === W && li.naturalHeight === H) return l;
+        const c = canvasOf(W, H);
+        c.ctx.drawImage(li, 0, 0, W, H);
+        return c.canvas.toDataURL('image/png');
+    }));
+    const result = opts.includeBackground === false ? resized.slice(1) : resized;
+    return { layers: result, width: W, height: H };
+}
+
+// ─────────────────── 轉成魔法分層的圖層格式 ───────────────────
+
+/** 一次拆層能要求的前景層數（官方：總共 3–6 層，含背景） */
+export const NB3_MIN_FOREGROUND = 2;
+export const NB3_MAX_FOREGROUND = 5;
+
+/** 把全畫布透明圖層裁到內容外框；全透明（空層）回傳 null */
+async function trimToContent(src: string, W: number, H: number) {
+    const img = await loadImage(src);
+    const { canvas, ctx } = canvasOf(W, H);
+    ctx.drawImage(img, 0, 0, W, H);
+    const d = ctx.getImageData(0, 0, W, H).data;
+    let minX = W, minY = H, maxX = -1, maxY = -1;
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            if (d[(y * W + x) * 4 + 3] > 8) {
+                if (x < minX) minX = x; if (x > maxX) maxX = x;
+                if (y < minY) minY = y; if (y > maxY) maxY = y;
+            }
+        }
+    }
+    if (maxX < 0) return null;
+    const w = maxX - minX + 1, h = maxY - minY + 1;
+    const out = canvasOf(w, h);
+    out.ctx.drawImage(canvas, minX, minY, w, h, 0, 0, w, h);
+    return { src: out.canvas.toDataURL('image/png'), x: minX, y: minY, w, h };
+}
+
+/**
+ * 魔法分層用：一次拆層，結果轉成既有 LayerResult（背景鋪滿、物件裁到內容並記錄原位），
+ * 放置／重做沿用原本的畫布邏輯。
+ *
+ * @param labels 規劃階段確認的物件名稱（英文佳），依序要求模型輸出；回傳的前景層與之一一對應
+ * @returns [背景?, ...前景]；前景以 labels 的索引標在 planIndex
+ */
+export async function nb3SplitToLayerResults(
+    src: string,
+    engine: { apiKey: string; model?: string },
+    opts: { labels: string[]; includeBackground: boolean; extraHint?: string },
+): Promise<Array<import('../../utils/falImage').LayerResult & { planIndex?: number }>> {
+    const n = opts.labels.length;
+    const hint = [
+        `Return exactly ${n} foreground layers after the background layer, one per element, in exactly this order:`,
+        opts.labels.map((l, i) => `(${i + 1}) ${l}`).join(', ') + '.',
+        opts.extraHint || '',
+    ].filter(Boolean).join(' ');
+    const { layers, width: W, height: H } = await nb3DecomposeLayers(src, engine, {
+        layerCount: n + 1,
+        hint,
+        includeBackground: true,
+    });
+
+    const results: Array<import('../../utils/falImage').LayerResult & { planIndex?: number }> = [];
+    if (opts.includeBackground && layers[0]) {
+        results.push({
+            base64: layers[0], isBackground: true,
+            cropRatioX: 0, cropRatioY: 0, cropRatioW: 1, cropRatioH: 1,
+            pixelWidth: W, pixelHeight: H, name: '背景',
+        });
+    }
+    const fg = layers.slice(1);
+    for (let i = 0; i < fg.length && i < n; i++) {
+        const t = await trimToContent(fg[i], W, H);
+        if (!t) continue; // 空層：交由呼叫端標成失敗
+        const bbox = { x: t.x / W, y: t.y / H, w: t.w / W, h: t.h / H };
+        results.push({
+            base64: t.src,
+            cropRatioX: bbox.x, cropRatioY: bbox.y, cropRatioW: bbox.w, cropRatioH: bbox.h,
+            pixelWidth: t.w, pixelHeight: t.h,
+            bbox, bboxW: bbox.w, bboxH: bbox.h,
+            planIndex: i,
+        });
+    }
+    return results;
+}

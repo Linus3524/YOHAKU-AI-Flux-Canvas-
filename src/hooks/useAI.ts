@@ -10,12 +10,15 @@ import {
     getClosestAspectRatio,
     STYLE_PRESETS,
     calculateImageDifference,
-    checkCompositionSimilarity
+    checkCompositionSimilarity,
+    hasTransparency
 } from '../utils/helpers';
 import { executeDynamicRemoval } from '../utils/DynamicBackgroundRemoval';
 import { DEFAULT_GPT_ADVANCED, type GptAdvancedOptions, atlasModelSupportsTransparency, callAtlasImg2Img, callAtlasInpaint, atlasModelSupportsImg2Img, downloadImageAsBase64, type GptImageQuality, type AtlasGenerationModel } from '../utils/atlasImage';
 import { createGeminiClient, classifyAIError } from '../ai/geminiClient';
 import { prepareImageForGeneration, restoreTransparency } from '../ai/transparency';
+import { getGeminiImageCaps, geminiSupportsAspectRatio, GEMINI_IMAGE_MODEL } from '../ai/geminiImageModels';
+import { nb3NativeUpscale, nb3MaskEdit } from '../ai/pipelines/nanoBanana3';
 import { generateOneImage, type ImageEngineConfig } from '../ai/generateImage';
 import {
     analyzeCopiedStyle,
@@ -640,11 +643,11 @@ CONSTRAINTS:
         }
     }, [elements]);
 
-    const handleOutpaintingGenerate = useCallback(async (prompt: string, model: 'gemini' | 'gpt' | 'seedream-v5-pro' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare' = 'gemini') => {
+    const handleOutpaintingGenerate = useCallback(async (prompt: string, model: 'gemini' | 'nano-banana-3' | 'gpt' | 'seedream-v5-pro' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare' = 'gemini') => {
         if (!outpaintingState) return;
         const { element, frame } = outpaintingState;
 
-        if (model !== 'gemini' && !atlasApiKey) {
+        if (model !== 'gemini' && model !== 'nano-banana-3' && !atlasApiKey) {
             showToast('Atlas 擴圖需要 Atlas Cloud Key，請先於設定中輸入');
             return;
         }
@@ -763,6 +766,33 @@ CONSTRAINTS:
                 const imgX = Math.round(fW / 2 + diffX * drawScale - dw / 2);
                 const imgY = Math.round(fH / 2 + diffY * drawScale - dh / 2);
 
+                // ── Nano Banana 3：真正的遮罩擴圖（白＝要補的空白、黑＝原圖），原圖像素完全保留 ──
+                if (model === 'nano-banana-3') {
+                    try {
+                        const base = document.createElement('canvas');
+                        base.width = fW; base.height = fH;
+                        const bctx = base.getContext('2d')!;
+                        bctx.fillStyle = '#808080'; // 底圖必須不透明：空白處先鋪中性灰
+                        bctx.fillRect(0, 0, fW, fH);
+                        bctx.drawImage(img, imgX, imgY, dw, dh);
+                        const mask = document.createElement('canvas');
+                        mask.width = fW; mask.height = fH;
+                        const mctx = mask.getContext('2d')!;
+                        mctx.fillStyle = '#ffffff';
+                        mctx.fillRect(0, 0, fW, fH);
+                        mctx.fillStyle = '#000000';
+                        const inset = 2; // 接縫往原圖內縮一點，讓模型能順接邊緣
+                        mctx.fillRect(imgX + inset, imgY + inset, Math.max(0, dw - inset * 2), Math.max(0, dh - inset * 2));
+                        const nb3Prompt = `Extend the scene into the masked empty area with matching lighting, perspective and style. ${prompt}`.trim();
+                        const resultSrc = await nb3MaskEdit(base.toDataURL('image/png'), mask.toDataURL('image/png'), nb3Prompt, { apiKey: apiKey!, model: GEMINI_IMAGE_MODEL.nb3 });
+                        addResult(resultSrc);
+                        return;
+                    } catch (e) {
+                        console.warn('[outpaint] Nano Banana 3 遮罩擴圖失敗，改用 Nano Banana 2.1', e);
+                        showToast('⚠️ Nano Banana 3 擴圖失敗，改用 Nano Banana 2.1');
+                    }
+                }
+
                 const canvas = document.createElement('canvas');
                 canvas.width = fW; canvas.height = fH;
                 const ctx = canvas.getContext('2d');
@@ -784,7 +814,7 @@ CONSTRAINTS:
 
                 const genAI = createAiClient();
                 const response = await callGeminiWithRetry<GenerateContentResponse>(() => genAI.models.generateContent({
-                    model: imageModel,
+                    model: GEMINI_IMAGE_MODEL.flash,
                     contents: { parts: [imagePart, { text: textPrompt }] },
                     config: {
                         imageConfig: {
@@ -828,9 +858,14 @@ CONSTRAINTS:
         }
     }, [setHasApiKey, apiKey, showToast]);
 
-    const handleAIUpscale = useCallback(async (factor: number) => {
+    const handleAIUpscale = useCallback(async (factor: number, opts?: { native?: boolean }) => {
         const element = elements.find(el => el.id === selectedElementIds[0]);
         if (!element || element.type !== 'image') return;
+        if (opts?.native && !apiKey) {
+            showToast('⚠️ Nano Banana 3 原生放大需要（付費）Gemini API Key');
+            setHasApiKey(false);
+            return;
+        }
 
         setGeneratingElementIds([element.id]);
         setIsGenerating(true);
@@ -840,9 +875,22 @@ CONSTRAINTS:
         // 是否走 Atlas（非 Gemini 模型 + 有 key + 支援 img2img，如 GPT Image 2）
         const useAtlas = generationModelGlobal !== 'gemini' && !!atlasApiKey && atlasModelSupportsImg2Img(generationModelGlobal as AtlasGenerationModel);
 
-        showToast(`AI 正在運算中... 正在提升 ${factor} 倍解析度 (目標: ${requestedResolution})`);
+        // 使用者明確選了「Nano Banana 3 原生放大」才走（不重畫內容、最高 8K）；失敗才退回下面的「重畫式」放大
+        const nativeUpscale = !!opts?.native;
+
+        showToast(`AI 正在運算中... 正在提升 ${factor} 倍解析度 (目標: ${nativeUpscale ? '原生放大' : requestedResolution})`);
 
         try {
+            let nativeResult: { src: string; size: string } | null = null;
+            if (nativeUpscale) {
+                try {
+                    nativeResult = await nb3NativeUpscale(element.src, factor, { apiKey: apiKey!, model: GEMINI_IMAGE_MODEL.nb3 });
+                } catch (e) {
+                    console.warn('[upscale] Nano Banana 3 原生放大失敗，改用重畫式放大', e);
+                    showToast('⚠️ Nano Banana 3 原生放大失敗，改用雲端重繪放大');
+                }
+            }
+
             // UPDATED PROMPT: Strict instructions to prevent distortion
             const prompt = `Task: High-fidelity image upscaling.
             Action: Upscale the image by ${factor}x.
@@ -861,7 +909,7 @@ CONSTRAINTS:
                 atlasWait: withAtlasWaitToast,
                 gptQuality,
             };
-            const resultSrc = await generateStyledImage({
+            const resultSrc = nativeResult ? nativeResult.src : await generateStyledImage({
                 srcImage: element.src,
                 stylePrompt: prompt,
                 preserveTransparency,
@@ -889,7 +937,7 @@ CONSTRAINTS:
                     zIndex: zIndexCounter.current++,
                     isVisible: true,
                     isLocked: false,
-                    name: `Upscaled Image (${requestedResolution})`,
+                    name: `Upscaled Image (${nativeResult ? nativeResult.size : requestedResolution})`,
                     groupId: null
                 };
                 setElements(prev => {
@@ -987,11 +1035,17 @@ CONSTRAINTS:
     const handleGenerate = useCallback(async (selectedElements: CanvasElement[], count: 1 | 2 | 3 | 4 = 2, intentOverride?: string, modelOverride?: string, autoRemoveBg: boolean = false, aspectRatioOverride?: string, imageSizeOverride?: '1K' | '2K' | '4K', refStyleIndex?: number, refStyleScope?: 'all' | 'style-only', stickerDebgBorder?: boolean, customSeed?: number, transparentBgOverride = false) => {
         const generationModel = modelOverride || generationModelGlobal;
         const wantsTransparent = autoRemoveBg || transparentBgOverride;
-        const nativeTransparency = atlasModelSupportsTransparency(generationModel);
+        // 原生透明：Atlas 的 GPT 系列，或 Gemini 路徑上支援 background=transparent 的模型（Nano Banana 3）
+        const geminiCaps = generationModel === 'gemini' ? getGeminiImageCaps(imageModel) : null;
+        // 設計大師的「純白／純黑底」也走 autoRemoveBg，但要的是不透明底板，不能給透明
+        const wantsSolidPlate = /BACKGROUND: (white|black)|100% pure (white|black) background/.test(intentOverride || '');
+        const geminiNativeAlpha = !!geminiCaps?.nativeTransparency && !wantsSolidPlate;
+        const atlasNativeAlpha = atlasModelSupportsTransparency(generationModel);
+        const nativeTransparency = atlasNativeAlpha || geminiNativeAlpha;
         const baseSeed = customSeed !== undefined ? customSeed : Math.floor(Math.random() * 2147483647);
         // 解析度：呼叫端可覆寫（例：LINE 貼圖強制 4K 高解析），否則用全域設定
         const effImageSize = imageSizeOverride || imageSize;
-        setPendingAutoDebg(wantsTransparent && !nativeTransparency);
+        setPendingAutoDebg(wantsTransparent && !atlasNativeAlpha);
         // LINE 貼圖去背走泛洪 chroma 主路：null = 非貼圖（用語意去背）；true/false = 貼圖有無白邊
         setPendingStickerBorder(stickerDebgBorder === undefined ? null : stickerDebgBorder);
         const imageElements = selectedElements.filter(el => el.type === 'image' || el.type === 'drawing' || el.type === 'shape');
@@ -1307,7 +1361,7 @@ CONSTRAINTS:
                   const refParts = noteRefImages.map(r => ({ inlineData: { data: r.data, mimeType: r.mimeType } }));
                   const textPart = { text: promptText };
                   let targetRatio = frame.aspectRatioLabel;
-                  if (!['1:1', '3:4', '4:3', '9:16', '16:9'].includes(targetRatio)) targetRatio = '1:1'; 
+                  if (!geminiSupportsAspectRatio(imageModel, targetRatio) && !['1:1', '3:4', '4:3', '9:16', '16:9'].includes(targetRatio)) targetRatio = '1:1';
                   
                   const frameSeed = baseSeed + idx;
                   const generatedSrc = await geminiGenerateImage(
@@ -1355,8 +1409,8 @@ CONSTRAINTS:
           } else if (targetAspectRatio === 'Original') {
               targetAspectRatio = '1:1';
           }
-          // Coerce to supported Gemini aspect ratios
-          if (!['1:1', '3:4', '4:3', '9:16', '16:9'].includes(targetAspectRatio)) {
+          // Coerce to supported Gemini aspect ratios（Nano Banana 3 支援的比例原樣保留）
+          if (!geminiSupportsAspectRatio(imageModel, targetAspectRatio) && !['1:1', '3:4', '4:3', '9:16', '16:9'].includes(targetAspectRatio)) {
               if (targetAspectRatio === '4:5' || targetAspectRatio === '2:3') targetAspectRatio = '3:4';
               else if (targetAspectRatio === '3:2') targetAspectRatio = '4:3';
               else if (targetAspectRatio === '21:9') targetAspectRatio = '16:9';
@@ -1380,7 +1434,10 @@ CONSTRAINTS:
                       if (!src.startsWith('data:')) return null; // 轉換失敗則跳過
                   }
                   // 透明壓平
-                  const { src: flatSrc, hadTransparency, bgColor } = await prepareForGeneration(src);
+                  // 原生透明模型：不壓平，直接把透明原圖送進去，輸出也要透明
+                  const { src: flatSrc, hadTransparency, bgColor } = geminiNativeAlpha
+                      ? await prepareImageForGeneration(src, preserveTransparency, { nativeTransparency: true })
+                      : await prepareForGeneration(src);
                   if (idx === 0) { firstElHadTransparency = hadTransparency; firstElBgColor = bgColor; }
                   const [header, data] = flatSrc.split(',');
                   const mimeType = header.match(/data:(.*);base64/)?.[1] || 'image/png';
@@ -1413,11 +1470,16 @@ CONSTRAINTS:
           const generateSingleImage = async (seedValue?: number) => {
             // 引擎葉子在 src/ai/pipelines/generate.ts；seed 由內層 imageConfig 移到
             // config 頂層（舊位置被 SDK 靜默忽略 → 自訂 seed / 每張 seed 一直無效）
+            const wantAlpha = geminiNativeAlpha && (wantsTransparent || firstElHadTransparency);
             let resultSrc = await geminiGenerateImage(
-                { parts, aspectRatio: targetAspectRatio, imageSize: effImageSize, seed: seedValue },
+                { parts, aspectRatio: targetAspectRatio, imageSize: effImageSize, seed: seedValue, transparentBackground: wantAlpha },
                 { apiKey, model: imageModel },
             );
-            if (resultSrc && firstElHadTransparency && imageElements.length === 1) {
+            // 原生透明的結果不需要再還原；真的沒拿到透明時才退回既有去背鏈
+            if (resultSrc && wantAlpha && firstElHadTransparency && !(await hasTransparency(resultSrc))) {
+                try { resultSrc = await restoreTransparencyFn(resultSrc, firstElBgColor); }
+                catch (e) { console.warn("Failed to restore alpha for generated image", e); }
+            } else if (resultSrc && !wantAlpha && firstElHadTransparency && imageElements.length === 1) {
                 try {
                     resultSrc = await restoreTransparencyFn(resultSrc, firstElBgColor);
                 } catch (e) {
@@ -1443,7 +1505,7 @@ CONSTRAINTS:
           setGeneratingElementIds([]);
           setIsGenerating(false);
         }
-      }, [gptAdvanced, imageStyle, imageAspectRatio, imageSize, preserveTransparency, setElements, showToast, setHasApiKey, apiKey, atlasApiKey, generationModelGlobal, falApiKey, prepareForGeneration, restoreTransparencyFn, gptQuality]);
+      }, [gptAdvanced, imageStyle, imageAspectRatio, imageSize, imageModel, preserveTransparency, setElements, showToast, setHasApiKey, apiKey, atlasApiKey, generationModelGlobal, falApiKey, prepareForGeneration, restoreTransparencyFn, gptQuality]);
 
     /**
      * 一鍵跨平台適配：1 張來源圖 → 依所選平台逐張重構（比例/安全區/智能擴圖）。

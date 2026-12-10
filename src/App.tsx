@@ -35,6 +35,7 @@ import { TextPropertyPanel } from './components/TextPropertyPanel';
 import { ShapePropertyPanel } from './components/ShapePropertyPanel'; 
 import { ArrowPropertyPanel } from './components/ArrowPropertyPanel';
 import { FloatingAssistant } from './components/FloatingAssistant'; 
+import { VALID_GEMINI_IMAGE_MODELS, DEFAULT_GEMINI_IMAGE_MODEL } from './ai/geminiImageModels';
 import { ArtboardPanel, downloadArtboard, downloadMultipleArtboards, exportArtboardsAsPDF, exportArtboardAsImage, dataUrlBytes } from './features/artboard';
 import type { ArtboardExportSettings } from './features/artboard';
 import { useCanvas } from './hooks/useCanvas';
@@ -42,7 +43,7 @@ import { useAI } from './hooks/useAI';
 import { useEditorTargets } from './hooks/useEditorTargets';
 import { useFilePersistence } from './hooks/useFilePersistence';
 import { useAppAiActions } from './hooks/useAppAiActions';
-import { STYLE_PRESETS, COLORS, isCJK, wrapTextCanvas, loadImage, createShapeDataUrl, restoreOriginalAlpha, getClosestAspectRatio, measureTextVisualBounds } from './utils/helpers';
+import { STYLE_PRESETS, COLORS, isCJK, wrapTextCanvas, loadImage, createShapeDataUrl, restoreOriginalAlpha, getClosestAspectRatio, measureTextVisualBounds, hasTransparency } from './utils/helpers';
 import { atlasModelSupportsTransparency, downloadImageAsBase64, callAtlasImg2Img } from './utils/atlasImage';
 import { cacheImage, getCachedImage, deleteCachedImage } from './utils/imageCache';
 import { SVGExportModal } from './components/SVGExportModal';
@@ -81,9 +82,8 @@ const App: React.FC = () => {
   // localStorage 可能殘留改名前的舊模型 ID（如 *-image-preview），與 Lite/Flash/Pro 三顆按鈕
   // 的現行 ID 都對不上 → 造成「三顆都沒選中」。讀取時驗證，非法值一律落回 Flash 預設。
   const [imageModel, setImageModel] = useState<string>(() => {
-    const VALID_IMAGE_MODELS = ['gemini-3.1-flash-lite-image', 'gemini-nano-banana-2.1', 'gemini-3-pro-image'];
     const saved = localStorage.getItem('yohaku_image_model');
-    return saved && VALID_IMAGE_MODELS.includes(saved) ? saved : 'gemini-nano-banana-2.1';
+    return saved && VALID_GEMINI_IMAGE_MODELS.includes(saved) ? saved : DEFAULT_GEMINI_IMAGE_MODEL;
   });
   const handleSetImageModel = (model: string) => {
     localStorage.setItem('yohaku_image_model', model);
@@ -1023,12 +1023,15 @@ const App: React.FC = () => {
       }
 
       // 設計大師「透明背景」：放入畫布後自動非同步去背
+      // 原生透明模型（Nano Banana 3）已直接回傳透明 PNG → 跳過；沒拿到透明才走去背當備援
       if (pendingAutoDebg) {
         setGeneratingElementIds(prev => [...prev, elementId]);
         setGeneratingLabels(prev => ({ ...prev, [elementId]: '🪄 去背中' }));
 
         (async () => {
           try {
+            const wantsPlate = !!meta?.prompt && /BACKGROUND: (white|black)|100% pure (white|black) background/.test(meta.prompt);
+            if (!wantsPlate && await hasTransparency(originalSrc).catch(() => false)) return; // finally 會清掉標籤
             const wantWhiteBg = !!meta?.prompt && (meta.prompt.includes('BACKGROUND: white') || meta.prompt.includes('Background: Strictly isolated on a solid, uniform, 100% pure white background'));
             const wantBlackBg = !!meta?.prompt && (meta.prompt.includes('BACKGROUND: black') || meta.prompt.includes('Background: Strictly isolated on a solid, uniform, 100% pure black background'));
 
@@ -1656,10 +1659,10 @@ const App: React.FC = () => {
       {!semanticEditorTarget && (
         <AppTopStatusBar
           isKeyValid={isKeyValid}
+          generationModel={generationModel}
           imageModel={imageModel}
           storageStatus={storageStatus}
           onOpenKeyModal={() => setShowKeyModal(true)}
-          onSetImageModel={handleSetImageModel}
         />
       )}
 
@@ -1747,6 +1750,8 @@ const App: React.FC = () => {
         onSetCustomSeedValue={setCustomSeedValue}
         generationModel={generationModel}
         onSetGenerationModel={handleSetGenerationModel}
+        imageModel={imageModel}
+        onSetImageModel={handleSetImageModel}
         hasAtlasKey={!!atlasApiKey}
         hasFalKey={!!falApiKey}
         onBiRefNetRemoveBackground={handleBiRefNetRemoveBackground}
@@ -2012,9 +2017,15 @@ const App: React.FC = () => {
 
       {magicLayerTargetId && (
         <MagicLayerModal
-          defaultModel={(generationModel === 'seedream-v5-pro' || generationModel === 'gpt-image-2' || atlasModelSupportsTransparency(generationModel))
-            ? generationModel as MagicLayerModel
-            : atlasApiKey ? 'gpt-image-2' : 'gemini'}
+          defaultModel={(() => {
+            // 沿用上次在魔法分層選的模型；需要 Atlas 的模型在沒有 Atlas Key 時不沿用
+            const saved = localStorage.getItem('yohaku_magic_layer_model') as MagicLayerModel | null;
+            const known = ['gemini', 'nano-banana-3', 'gpt-image-2', 'seedream-v5-pro', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare'];
+            if (saved && known.includes(saved) && (saved === 'gemini' || saved === 'nano-banana-3' || atlasApiKey)) return saved;
+            return (generationModel === 'seedream-v5-pro' || generationModel === 'gpt-image-2' || atlasModelSupportsTransparency(generationModel))
+              ? generationModel as MagicLayerModel
+              : atlasApiKey ? 'gpt-image-2' : 'gemini';
+          })()}
           hasAtlasKey={!!atlasApiKey}
           imageSrc={(elements.find(element => element.id === magicLayerTargetId && element.type === 'image') as ImageElement | undefined)?.src ?? ''}
           onAddLayer={async request => {

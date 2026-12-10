@@ -4,7 +4,7 @@
  */
 
 import { fal } from '@fal-ai/client';
-import { GoogleGenAI } from '@google/genai';
+import { newGenAI } from '../ai/geminiClient';
 import { downloadImageAsBase64 } from './atlasImage';
 
 /**
@@ -12,7 +12,7 @@ import { downloadImageAsBase64 } from './atlasImage';
  * 回傳 1-10 之間的整數
  */
 export async function analyzeLayerCount(imageBase64: string, geminiApiKey: string): Promise<number> {
-    const ai = new GoogleGenAI({ apiKey: geminiApiKey });
+    const ai = newGenAI(geminiApiKey);
     const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
     const mimeType = imageBase64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
 

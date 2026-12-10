@@ -80,6 +80,8 @@ export interface InpaintParams {
   prompt: string;
   /** 在節點上手繪的遮罩（白＝重繪、黑＝保留）；有接「遮罩」輸入時以輸入為準。 */
   maskSrc?: string;
+  /** 重繪模型：Atlas（預設，GPT Image 2，可帶參考圖）或 Nano Banana 3（遮罩外完全不動）。 */
+  engine?: 'atlas' | 'nano-banana-3';
 }
 export interface CompositeParams {
   /** 前景寬度佔背景寬度的百分比（1–200）。 */
@@ -121,7 +123,7 @@ export interface ProductMarketingParams {
 }
 export interface LayerSplitParams {
   /** 'gemini' = Gemini + BiRefNet 舊路徑；其餘為魔法分層（gptLayerSegment）的模型。 */
-  engine: 'gemini' | 'seedream-v5-pro' | 'gpt-image-2' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare';
+  engine: 'gemini' | 'nano-banana-3' | 'seedream-v5-pro' | 'gpt-image-2' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare';
   /** 補充指令（指定要拆出哪些物件）。 */
   prompt?: string;
   imageSize?: '1K' | '2K';

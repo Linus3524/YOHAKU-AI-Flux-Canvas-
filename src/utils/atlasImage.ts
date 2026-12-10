@@ -5,6 +5,7 @@
  */
 
 import { normalizeSvgDataUrl } from './imageFormat';
+import { geminiModelAcceptsSeed, getActiveGeminiImageModel } from '../ai/geminiImageModels';
 
 const ATLAS_BASE_URL = 'https://api.atlascloud.ai/api/v1';
 const POLL_INTERVAL_MS = 2500;
@@ -787,6 +788,8 @@ export function atlasModelSupportsImg2Img(model: AtlasGenerationModel): boolean 
  * 非 Atlas 模型（如 'gemini'）走各自 SDK，一律視為支援。
  */
 export function modelSupportsSeed(model: string): boolean {
+    // Gemini 路徑：看目前選的 Gemini 生圖模型（Nano Banana 3 不收 seed，設了會被剔除）
+    if (model === 'gemini') return geminiModelAcceptsSeed(getActiveGeminiImageModel());
     const config = MODEL_CONFIGS[model as AtlasGenerationModel];
     return config ? !!config.supportsSeed : true;
 }

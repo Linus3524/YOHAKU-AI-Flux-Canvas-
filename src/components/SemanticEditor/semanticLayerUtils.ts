@@ -17,7 +17,7 @@
  */
 
 import { fal } from '@fal-ai/client';
-import { GoogleGenAI } from '@google/genai';
+import { newGenAI } from '../../ai/geminiClient';
 import type { SmartLayer, SmartLayerCategory } from '../../types';
 import { trimTransparentPixels } from '../../utils/falImage';
 import { compressForAtlas, detectClosestRatio, downloadImageAsBase64 } from '../../utils/atlasImage';
@@ -178,7 +178,7 @@ async function detectObjectsForSegmentation(
     imageBase64: string,
     geminiApiKey: string,
 ): Promise<DetectedObject[]> {
-    const ai = new GoogleGenAI({ apiKey: geminiApiKey });
+    const ai = newGenAI(geminiApiKey);
     const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
     const mimeType    = imageBase64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
 
@@ -329,7 +329,7 @@ export async function describeLayerWithGemini(
     geminiApiKey: string,
 ): Promise<{ name: string; prompt: string }> {
     try {
-        const ai = new GoogleGenAI({ apiKey: geminiApiKey });
+        const ai = newGenAI(geminiApiKey);
         const clean = base64.split(',')[1] || base64;
         const mime  = base64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
 
@@ -624,7 +624,7 @@ async function detectTextBlocks(
     imageBase64: string,
     geminiApiKey: string,
 ): Promise<TextBlock[]> {
-    const ai = new GoogleGenAI({ apiKey: geminiApiKey });
+    const ai = newGenAI(geminiApiKey);
     const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
     const mimeType    = imageBase64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
 
@@ -1538,7 +1538,7 @@ async function regenerateTextFullImageGemini({
 }): Promise<string> {
     onProgress?.(`Gemini 重繪文字「${layerName}」...`);
     const { callGeminiWithRetry } = await import('../../utils/helpers');
-    const ai = new GoogleGenAI({ apiKey: geminiApiKey });
+    const ai = newGenAI(geminiApiKey);
 
     const [header, data] = originalBase64.split(',');
     const mime = header.match(/data:(.*);base64/)?.[1] || 'image/png';
@@ -1726,7 +1726,7 @@ export async function regenerateLayer({
 
         onProgress?.(`🎨 Gemini 重新生成「${layer.name}」...`);
         const { callGeminiWithRetry } = await import('../../utils/helpers');
-        const ai = new GoogleGenAI({ apiKey: geminiApiKey });
+        const ai = newGenAI(geminiApiKey);
         const [cropHeader, cropData] = croppedBase64.split(',');
         const cropMime = cropHeader.match(/data:(.*);base64/)?.[1] || 'image/png';
 

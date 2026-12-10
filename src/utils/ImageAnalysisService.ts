@@ -1,4 +1,5 @@
 
+import { newGenAI } from '../ai/geminiClient';
 import { GoogleGenAI, GenerateContentResponse } from "@google/genai";
 
 /**
@@ -8,7 +9,7 @@ import { GoogleGenAI, GenerateContentResponse } from "@google/genai";
 export const analyzeImagePrompt = async (base64Image: string, apiKey: string): Promise<{ en: string, zh: string }> => {
   if (!apiKey) throw new Error("API Key is missing");
 
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = newGenAI(apiKey);
   
   // Clean base64 string if needed
   const cleanBase64 = base64Image.split(',')[1] || base64Image;

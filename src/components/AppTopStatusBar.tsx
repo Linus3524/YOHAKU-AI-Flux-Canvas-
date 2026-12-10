@@ -1,15 +1,24 @@
+import { geminiImageModelLabel } from '../ai/geminiImageModels';
+import { NODE_IMAGE_MODELS } from './NodeWorkflow/modelOptions';
+
+const generationModelLabel = (generationModel: string, imageModel: string) =>
+  generationModel === 'gemini'
+    ? geminiImageModelLabel(imageModel)
+    : NODE_IMAGE_MODELS.find(option => option.id === generationModel)?.label
+      ?? (generationModel === 'qwen-image-2' ? '通義千問 Qwen Image 2.0' : generationModel);
+
 export const AppTopStatusBar = ({
   isKeyValid,
+  generationModel,
   imageModel,
   storageStatus,
   onOpenKeyModal,
-  onSetImageModel,
 }: {
   isKeyValid: boolean;
+  generationModel: string;
   imageModel: string;
   storageStatus: string;
   onOpenKeyModal: () => void;
-  onSetImageModel: (model: string) => void;
 }) => (
   <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[6000]">
   <div className="animate-fade-in-down flex items-center gap-2">
@@ -26,39 +35,14 @@ export const AppTopStatusBar = ({
           )}
       </button>
 
-      {/* Model Toggle */}
+      {/* 目前的生圖模型（只顯示；切換在「生成設定 → 生圖模型」） */}
       {isKeyValid && (
-        <div className="flex items-center bg-black/5 backdrop-blur-sm rounded-full border border-white/20 p-0.5 shadow-[0_2px_8px_rgba(0,0,0,0.05)]">
-          <button
-            onClick={() => onSetImageModel('gemini-3.1-flash-lite-image')}
-            className={`px-3 py-1 rounded-full text-[10px] font-bold tracking-wide transition-all duration-200 ${
-              imageModel === 'gemini-3.1-flash-lite-image'
-                ? 'bg-white text-[#1D1D1F] shadow-sm'
-                : 'text-gray-400 hover:text-gray-600'
-            }`}
-          >
-            Lite
-          </button>
-          <button
-            onClick={() => onSetImageModel('gemini-nano-banana-2.1')}
-            className={`px-3 py-1 rounded-full text-[10px] font-bold tracking-wide transition-all duration-200 ${
-              imageModel === 'gemini-nano-banana-2.1'
-                ? 'bg-white text-[#1D1D1F] shadow-sm'
-                : 'text-gray-400 hover:text-gray-600'
-            }`}
-          >
-            Flash
-          </button>
-          <button
-            onClick={() => onSetImageModel('gemini-3-pro-image')}
-            className={`px-3 py-1 rounded-full text-[10px] font-bold tracking-wide transition-all duration-200 ${
-              imageModel === 'gemini-3-pro-image'
-                ? 'bg-white text-[#1D1D1F] shadow-sm'
-                : 'text-gray-400 hover:text-gray-600'
-            }`}
-          >
-            Pro
-          </button>
+        <div
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-black/5 backdrop-blur-sm rounded-full border border-white/20 shadow-[0_2px_8px_rgba(0,0,0,0.05)]"
+          title="生圖模型可在「生成設定 → 生圖模型」切換；放大、擴圖、局部重繪、魔法分層各自在功能面板裡選模型"
+        >
+          <span className="text-[10px] text-gray-400">生圖</span>
+          <span className="text-[10px] font-bold tracking-wide text-[#1D1D1F]">{generationModelLabel(generationModel, imageModel)}</span>
         </div>
       )}
 

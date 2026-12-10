@@ -3,7 +3,7 @@
 // 每個技能模式有專屬的 system prompt，AI 會深度理解該模式的
 // 輸出特徵後，在使用者原始模糊描述上進行精確優化。
 // ============================================================
-import { GoogleGenAI } from '@google/genai';
+import { newGenAI } from '../ai/geminiClient';
 import { SkillType } from './index';
 
 /** 每個模式的 AI 優化系統提示 */
@@ -153,7 +153,7 @@ export async function optimizePrompt(
 
   if (!inputContent.trim()) throw new Error('請先輸入內容');
 
-  const genAI = new GoogleGenAI({ apiKey });
+  const genAI = newGenAI(apiKey);
 
   const response = await genAI.models.generateContent({
     model: 'gemini-3.1-flash-lite',

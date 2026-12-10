@@ -13,14 +13,14 @@
  *   → LayerResult[]（cropRatio 來自 Gemini bbox，位置接近原圖）
  */
 
-import { GoogleGenAI } from '@google/genai';
+import { newGenAI } from '../ai/geminiClient';
 import { callAtlasImg2Img, compressForAtlas, detectClosestRatio, atlasModelSupportsTransparency, type AtlasGenerationModel } from './atlasImage';
 import { birefnetRemoveBg, selectBiRefNetModel } from './geminiLayer';
 import { triangulationMatte, isMatteTrustworthy, isCleanWhitePlate } from './triangulationMatting';
 import { trimTransparentPixels, LayerResult } from './falImage';
 import { detectBackgroundColor } from './imageProcessing';
 
-export type MagicLayerModel = 'gemini' | 'gpt-image-2' | 'seedream-v5-pro' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare';
+export type MagicLayerModel = 'gemini' | 'nano-banana-3' | 'gpt-image-2' | 'seedream-v5-pro' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare';
 export type MagicLayerGroupingStrategy = 'smart' | 'separate' | 'category' | 'custom';
 
 /** 規劃層內的原子物件。保留下來才能在面板上把一層「拆開」回各個成員。 */
@@ -182,7 +182,7 @@ function withTimeout<T>(
 
 // ── Gemini 偵測：bbox + category + bgColor ───────────────────────────────────
 async function detectObjects(imageBase64: string, apiKey: string, options?: Partial<MagicLayerOptions>): Promise<DetectedObject[]> {
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = newGenAI(apiKey);
     const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
     const mimeType = imageBase64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
 
@@ -566,7 +566,7 @@ export async function describeMagicLayerRegion(
     };
 
     try {
-        const ai = new GoogleGenAI({ apiKey });
+        const ai = newGenAI(apiKey);
         const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
         const mimeType = imageBase64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
         const target = userBox
@@ -669,7 +669,7 @@ async function planObjectLayers(
         const instruction = options.customInstruction?.trim();
         if (!instruction) throw new Error('使用「依照指令」時，請先填寫要拆出的物件');
 
-        const ai = new GoogleGenAI({ apiKey });
+        const ai = newGenAI(apiKey);
         const response = await ai.models.generateContent({
             model: 'gemini-3.1-flash-lite',
             contents: { parts: [{ text: `You are selecting editable layers from an atomic object inventory.
@@ -714,7 +714,7 @@ Objects: ${JSON.stringify(objects.map(object => ({ id: object.id, label: object.
     const strategyInstruction = options.groupingStrategy === 'separate'
         ? 'Keep objects separate whenever possible. Only group the least important related objects when required to meet the exact target count.'
         : 'Group objects that form one meaningful design unit, while keeping major subjects, products and text independently editable.';
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = newGenAI(apiKey);
     try {
         const response = await ai.models.generateContent({
             model: 'gemini-3.1-flash-lite',
@@ -773,7 +773,7 @@ async function geminiInpaintBackground(
     model: string,
 ): Promise<string | null> {
     try {
-        const ai = new GoogleGenAI({ apiKey });
+        const ai = newGenAI(apiKey);
         const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
         const mimeType = imageBase64.match(/data:(.*);base64/)?.[1] ?? 'image/jpeg';
         const labelsList = objects.map(o => `"${o.labelEn}" (${o.label})`).join(', ');
@@ -811,7 +811,7 @@ Rules:
 // ── Gemini 快速分析背景類型，回傳英文描述供背景重繪 prompt 使用 ───────────────
 async function analyzeBackground(imageBase64: string, apiKey: string): Promise<string> {
     try {
-        const ai = new GoogleGenAI({ apiKey });
+        const ai = newGenAI(apiKey);
         const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
         const mimeType = imageBase64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
         const response = await ai.models.generateContent({
@@ -1160,7 +1160,7 @@ async function geminiIsolateOnSolidBg(
     bgColor: BgColorEntry,
     perspectiveHint = '',
 ): Promise<string> {
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = newGenAI(apiKey);
     const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
     const mimeType    = imageBase64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
     const isTintedGray = obj.bgColor === ('TINTED_GRAY' as BgColorKey) && typeof obj.subjectHue === 'number';
@@ -1300,7 +1300,7 @@ async function generateBlackPlateForLayer(
         );
         return out[0] ?? '';
     }
-    const ai = new GoogleGenAI({ apiKey: geminiApiKey });
+    const ai = newGenAI(geminiApiKey);
     const cleanBase64 = whitePlate.split(',')[1] || whitePlate;
     const mimeType = whitePlate.match(/data:(.*);base64/)?.[1] ?? 'image/png';
     const response = await ai.models.generateContent({

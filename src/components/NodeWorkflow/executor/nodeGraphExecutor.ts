@@ -1,6 +1,8 @@
 // 節點圖執行引擎（純 TS，不碰 React）。
 // #3 階段 A：線性鏈 + 本機去背。重用 src/ai/pipelines/* 現成函式，不重寫 AI 邏輯。
 // 中間結果只在本函式回傳的 Map（記憶體），呼叫端不得寫進 graph 存檔。
+import { GEMINI_IMAGE_MODEL } from '../../../ai/geminiImageModels';
+import { nb3MaskEdit, nb3DecomposeLayers } from '../../../ai/pipelines/nanoBanana3';
 import type { GraphNode, GraphEdge, NodeGraphData, NodeRunStatus, AdjustmentsParams, ApplyStyleParams, BrandKitParams, CameraAngleParams, CompositeParams, CopyStyleParams, CrossPlatformParams, ImageGenParams, InpaintParams, LayerSplitParams, LineStickerParams, NodeKind, OutpaintParams, ProductMarketingParams, PromptOptimizeParams, RemoveBgParams, UpscaleParams } from '../types';
 import type { Part } from '@google/genai';
 import type { ImageElement, OutpaintingState } from '../../../types';
@@ -119,7 +121,7 @@ async function runImageGen(
   }
   parts.push({ text: prompt });
   const src = await geminiGenerateImage(
-    { parts, aspectRatio, imageSize: params.imageSize || engine.imageSize || '1K', seed: params.seed },
+    { parts, aspectRatio, imageSize: params.imageSize || engine.imageSize || '1K', seed: params.seed, transparentBackground: !!params.transparentBackground },
     { apiKey: engine.geminiApiKey, model: engine.geminiImageModel || 'gemini-nano-banana-2.1' },
   );
   if (!src) throw new Error('生圖沒有回傳圖片');
@@ -641,7 +643,10 @@ async function runInpaint(
   engine: ExecutorEngine,
   signal?: AbortSignal,
 ): Promise<string> {
-  if (!engine.atlasApiKey) throw new Error('AI 局部重繪需要 Atlas API Key');
+  // 節點上選的模型：Nano Banana 3 走原生「底圖＋遮罩」重繪；預設 Atlas
+  const useNb3 = params.engine === 'nano-banana-3';
+  if (useNb3 && !engine.geminiApiKey) throw new Error('Nano Banana 3 局部重繪需要（付費）Gemini API Key');
+  if (!useNb3 && !engine.atlasApiKey) throw new Error('AI 局部重繪需要 Atlas API Key（或在節點上改選 Nano Banana 3）');
   const images = inputs.filter(isImageValue);
   const source = inputsByHandle.image?.find(isImageValue) ?? images[0];
   // 遮罩優先序：接到「遮罩」接口的圖 → 節點上手繪的遮罩 → 第二張未標記的輸入圖（舊接法）
@@ -650,6 +655,11 @@ async function runInpaint(
   if (!source) throw new Error('AI 局部重繪需要連接「原圖」');
   if (!mask) throw new Error('AI 局部重繪需要遮罩：請按節點上的「繪製遮罩」，或接一張黑白遮罩圖');
   const references = images.filter(src => src !== source && src !== mask);
+  if (useNb3) {
+    if (references.length > 0) throw new Error('Nano Banana 3 局部重繪不支援參考圖：請移除「參考」連線，或改選 GPT Image 2（Atlas）');
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    return nb3MaskEdit(source, mask, params.prompt ?? '', { apiKey: engine.geminiApiKey!, model: GEMINI_IMAGE_MODEL.nb3 });
+  }
   if (references.length > 6) throw new Error('局部重繪最多支援 6 張額外參考圖（加上原圖與遮罩共 8 張）');
   return callAtlasInpaint(params.prompt ?? '', source, mask, engine.atlasApiKey, references, undefined, signal);
 }
@@ -800,6 +810,19 @@ async function runLayerSplit(
   engine: ExecutorEngine,
   onProgress?: (message: string) => void,
 ): Promise<string[]> {
+  // Nano Banana 3：一次呼叫拆好全畫布對位圖層（第 0 層為補好的背景）
+  if (params.engine === 'nano-banana-3') {
+    if (!engine.geminiApiKey) throw new Error('Nano Banana 3 拆層需要（付費）Gemini API Key');
+    onProgress?.('Nano Banana 3 原生拆層中（可能需要數分鐘）…');
+    const count = params.layerCount === 'auto' || params.layerCount == null ? 4 : Number(params.layerCount);
+    const { layers } = await nb3DecomposeLayers(input, { apiKey: engine.geminiApiKey, model: GEMINI_IMAGE_MODEL.nb3 }, {
+      layerCount: count,
+      hint: params.prompt?.trim() || undefined,
+      includeBackground: params.includeBackground ?? true,
+    });
+    onProgress?.(`已產生 ${layers.length} 個圖層`);
+    return layers;
+  }
   // 'gemini' 以外皆走魔法分層（與主畫布同一條 gptLayerSegment 流程）
   if (params.engine && params.engine !== 'gemini') {
     if (!engine.atlasApiKey) throw new Error('此分層模型需要 Atlas API Key');

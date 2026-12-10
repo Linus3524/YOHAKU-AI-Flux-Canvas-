@@ -11,7 +11,9 @@
  * excess property check、SDK 靜默忽略 → 主生成流自訂 seed / 每張 seed
  * 實際無效），收斂至此順帶修正；畫框路徑原本就正確、行為不變。
  */
-import { GoogleGenAI, GenerateContentResponse, type Part } from '@google/genai';
+import { GenerateContentResponse, Background, type Part } from '@google/genai';
+import { getGeminiImageCaps } from '../geminiImageModels';
+import { newGenAI } from '../geminiClient';
 import { callGeminiWithRetry } from '../../utils/helpers';
 import { callAtlasGenerate, callAtlasImg2Img, type GptAdvancedOptions, type GptImageQuality, type AtlasGenerationModel } from '../../utils/atlasImage';
 
@@ -66,6 +68,8 @@ export interface GeminiGenerateOpts {
     aspectRatio: string;
     imageSize?: '1K' | '2K' | '4K';
     seed?: number;
+    /** 要求透明背景（僅原生透明模型會送出 background=TRANSPARENT，其餘忽略） */
+    transparentBackground?: boolean;
 }
 
 /** Gemini 單張生成。回傳第一個 inlineData 的 data URL；未回圖時回傳 null。 */
@@ -73,13 +77,18 @@ export async function geminiGenerateImage(
     opts: GeminiGenerateOpts,
     engine: { apiKey?: string | null; model?: string },
 ): Promise<string | null> {
-    const genAI = new GoogleGenAI({ apiKey: engine.apiKey! });
+    const genAI = newGenAI(engine.apiKey!);
     const response = await callGeminiWithRetry<GenerateContentResponse>(() => genAI.models.generateContent({
         model: engine.model,
         contents: { parts: opts.parts },
         config: {
             ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
-            imageConfig: { aspectRatio: opts.aspectRatio, imageSize: opts.imageSize },
+            imageConfig: {
+                aspectRatio: opts.aspectRatio,
+                imageSize: opts.imageSize,
+                ...(opts.transparentBackground && getGeminiImageCaps(engine.model)?.nativeTransparency
+                    ? { background: Background.TRANSPARENT } : {}),
+            },
         },
     }));
     const part = response.candidates?.[0]?.content?.parts?.find(p => p.inlineData);

@@ -21,6 +21,7 @@ export const NODE_IMAGE_MODELS: NodeModelOption[] = [
 /** 魔法分層可用的模型（對應 gptLayerSplit 的 MagicLayerModel；'gemini' 走 Gemini + BiRefNet 舊路徑）。 */
 export const NODE_LAYER_SPLIT_MODELS: NodeModelOption[] = [
   { id: 'gemini', label: 'Gemini + 去背', needsAtlas: false },
+  { id: 'nano-banana-3', label: 'Nano Banana 3（原生拆層）', needsAtlas: false },
   { id: 'gpt-image-2.6-sunburst', label: 'GPT Image 2.6 Sunburst', needsAtlas: true },
   { id: 'gpt-image-2.6-flare', label: 'GPT Image 2.6 Flare', needsAtlas: true },
   { id: 'gpt-image-2.5-sunburst', label: 'GPT Image 2.5 Sunburst', needsAtlas: true },

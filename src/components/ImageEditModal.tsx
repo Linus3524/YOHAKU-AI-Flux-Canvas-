@@ -1,4 +1,7 @@
 
+import { newGenAI } from '../ai/geminiClient';
+import { GEMINI_IMAGE_MODEL } from '../ai/geminiImageModels';
+import { nb3MaskEdit } from '../ai/pipelines/nanoBanana3';
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import { GoogleGenAI, Modality } from "@google/genai";
 import type { ImageElement, Point } from '../types';
@@ -20,6 +23,7 @@ interface ImageEditModalProps {
   onSave: (elementId: string, dataUrl: string, originalElement?: ImageElement, metadata?: any) => void;
   onClose: () => void;
   apiKey: string | null;
+  /** 已不使用：局部重繪改由視窗內的引擎選單決定型號（保留以相容呼叫端） */
   imageModel?: string;
   atlasKey?: string | null;
   canvasImages?: { id: string; src: string; name?: string }[];
@@ -37,7 +41,7 @@ interface GenerationContext {
 
 type ReferenceIntent = 'subject' | 'style' | 'background';
 
-export const ImageEditModal: React.FC<ImageEditModalProps> = ({ element, onSave, onClose, apiKey, imageModel = 'gemini-nano-banana-2.1', atlasKey }) => {
+export const ImageEditModal: React.FC<ImageEditModalProps> = ({ element, onSave, onClose, apiKey, atlasKey }) => {
   const imageRef = useRef<HTMLImageElement>(null);
   const maskCanvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -110,7 +114,18 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({ element, onSave,
   const canSwitchEngine = !!(atlasKey || apiKey);
   // 指定範圍的方式：塗抹＝遮罩重繪（所有模型）；圈選標記＝GPT 2.6 的 markup 編輯
   const [selectionStyle, setSelectionStyle] = useState<'mask' | 'markup'>('mask');
-  const [inpaintEngine, setInpaintEngine] = useState<'gpt' | 'seedream-v5-pro' | 'gemini' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare'>(atlasKey ? 'gpt' : 'gemini');
+  type InpaintEngine = 'gpt' | 'seedream-v5-pro' | 'gemini' | 'nano-banana-3' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare';
+  // 局部重繪引擎：記住上次的選擇（需要 Atlas 的引擎在沒有 Atlas Key 時退回 Gemini）
+  const [inpaintEngine, setInpaintEngineState] = useState<InpaintEngine>(() => {
+    const saved = localStorage.getItem('yohaku_inpaint_engine') as InpaintEngine | null;
+    const known = ['gemini', 'nano-banana-3', 'gpt', 'seedream-v5-pro', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare'];
+    if (saved && known.includes(saved) && (saved === 'gemini' || saved === 'nano-banana-3' || atlasKey)) return saved;
+    return atlasKey ? 'gpt' : 'gemini';
+  });
+  const setInpaintEngine = (engine: InpaintEngine) => {
+    localStorage.setItem('yohaku_inpaint_engine', engine);
+    setInpaintEngineState(engine);
+  };
   const [lamaReady, setLamaReady] = useState(false);
   const [lamaBackend, setLamaBackend] = useState<'webgpu' | 'wasm' | null>(null);
   const [miGanReady, setMiGanReady] = useState(false);
@@ -1045,7 +1060,7 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({ element, onSave,
     if (!apiKey) return '';
     try {
       const { GoogleGenAI } = await import('@google/genai');
-      const ai = new GoogleGenAI({ apiKey });
+      const ai = newGenAI(apiKey);
       const [baseHeader, baseData] = baseImageSrc.split(',');
       const baseMime = baseHeader.match(/data:(.*);base64/)?.[1] || 'image/png';
       const [maskHeader, maskData] = bwMaskUrl.split(',');
@@ -1332,7 +1347,22 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({ element, onSave,
         return;
       }
 
-      const ai = new GoogleGenAI({ apiKey: apiKey });
+      // Nano Banana 3：原生「底圖＋遮罩」重繪，遮罩外像素完全保留；失敗或帶參考圖時走下面的通用路線
+      if (inpaintEngine === 'nano-banana-3' && referenceImages.length === 0) {
+        try {
+          const nb3Prompt = context.type === 'remove'
+            ? `Remove whatever is in the masked area and reconstruct the background naturally, matching the surrounding texture, lighting and perspective.${context.prompt?.trim() ? ` ${context.prompt.trim()}` : ''}`
+            : (context.prompt.trim() || 'Reconstruct the masked area so it blends seamlessly with the surrounding image.');
+          const edited = await nb3MaskEdit(context.baseImageSrc, bwMaskBase64Url, nb3Prompt, { apiKey, model: GEMINI_IMAGE_MODEL.nb3 });
+          setPreviewImageSrc(edited);
+          setGenerationMetadata({ model: 'gemini', prompt: context.prompt });
+          return;
+        } catch (e) {
+          console.warn('[inpaint] Nano Banana 3 遮罩重繪失敗，改用通用路線', e);
+        }
+      }
+
+      const ai = newGenAI(apiKey);
 
       const [baseHeader, baseData] = context.baseImageSrc.split(',');
       const baseMimeType = baseHeader.match(/data:(.*);base64/)?.[1] || 'image/png';
@@ -1398,7 +1428,8 @@ Render the full image. Outside the white mask, keep everything as close to IMAGE
         : '';
 
       const response = await callGeminiWithRetry(() => ai.models.generateContent({
-        model: imageModel,
+        // 選 Nano Banana 3（帶參考圖或原生重繪失敗）就用 NB3 走通用路線；否則 Nano Banana 2.1
+        model: inpaintEngine === 'nano-banana-3' ? GEMINI_IMAGE_MODEL.nb3 : GEMINI_IMAGE_MODEL.flash,
         contents: { parts: [originalImagePart, maskImagePart, ...refParts, { text: textPrompt + refHint }] },
         config: { seed: activeSeed }
       }));
@@ -1644,8 +1675,8 @@ Render the full image. Outside the white mask, keep everything as close to IMAGE
                   <select
                     value={inpaintEngine}
                     onChange={e => {
-                      const val = e.target.value as 'gpt' | 'seedream-v5-pro' | 'gemini' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare';
-                      if (val === 'gemini' && !apiKey) return;
+                      const val = e.target.value as 'gpt' | 'seedream-v5-pro' | 'gemini' | 'nano-banana-3' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare';
+                      if ((val === 'gemini' || val === 'nano-banana-3') && !apiKey) return;
                       setInpaintEngine(val);
                     }}
                     className="appearance-none bg-transparent py-1 pl-2 pr-6 text-[11px] font-bold text-purple-600 focus:outline-none cursor-pointer"
@@ -1656,7 +1687,8 @@ Render the full image. Outside the white mask, keep everything as close to IMAGE
                     {atlasKey && <option value="gpt-image-2.6-sunburst">GPT 2.6 Sunburst · 精細</option>}
                     {atlasKey && <option value="gpt-image-2.6-flare">GPT 2.6 Flare · 快速</option>}
                     {atlasKey && <option value="seedream-v5-pro">即夢 Seedream 5.0 Pro</option>}
-                    <option value="gemini" disabled={!apiKey}>Gemini（相容模式）{!apiKey ? ' (需 Key)' : ''}</option>
+                    <option value="nano-banana-3" disabled={!apiKey}>Nano Banana 3 · 遮罩外不動{!apiKey ? ' (需 Key)' : ''}</option>
+                    <option value="gemini" disabled={!apiKey}>Nano Banana 2.1（相容模式）{!apiKey ? ' (需 Key)' : ''}</option>
                   </select>
                   <svg className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
                 </div>

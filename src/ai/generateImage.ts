@@ -10,7 +10,9 @@
  * 原行銷組圖把 seed 塞進 imageConfig 內層（spread 繞過 excess property check、
  * SDK 靜默忽略 → seed 實際無效），收斂至此順帶修正。
  */
-import { GoogleGenAI, GenerateContentResponse } from '@google/genai';
+import { GenerateContentResponse, Background } from '@google/genai';
+import { newGenAI } from './geminiClient';
+import { geminiSupportsAspectRatio, getGeminiImageCaps } from './geminiImageModels';
 import { callGeminiWithRetry } from '../utils/helpers';
 import {
     callAtlasGenerate,
@@ -79,15 +81,15 @@ export async function generateOneImage(
     }
 
     // ── Gemini 分支 ──
-    const genAI = new GoogleGenAI({ apiKey: engine.geminiApiKey! });
+    const genAI = newGenAI(engine.geminiApiKey!);
     const parts: any[] = [];
     if (refImage?.startsWith('data:')) {
         const [header, data] = refImage.split(',');
         const mime = header.match(/data:(.*);base64/)?.[1] || 'image/png';
         parts.push({ inlineData: { data, mimeType: mime } });
     }
-    const geminiSupportedRatios = new Set(['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9']);
-    const ratioSupported = geminiSupportedRatios.has(aspectRatio);
+    // 支援的比例依模型而定（Nano Banana 3 多了 21:9、1:4、4:1、1:8、8:1）
+    const ratioSupported = geminiSupportsAspectRatio(engine.geminiImageModel, aspectRatio);
     const geminiAspectRatio = ratioSupported ? aspectRatio : '16:9';
 
     // 比例後綴只在「參數層表達不了」時才加。
@@ -101,7 +103,13 @@ export async function generateOneImage(
         contents: { parts },
         config: {
             ...(seed !== undefined ? { seed } : {}),
-            imageConfig: { aspectRatio: geminiAspectRatio, imageSize: engine.imageSize },
+            imageConfig: {
+                aspectRatio: geminiAspectRatio,
+                imageSize: engine.imageSize,
+                // 原生透明模型直接要 RGBA PNG，省掉事後去背
+                ...(opts.transparentBackground && getGeminiImageCaps(engine.geminiImageModel)?.nativeTransparency
+                    ? { background: Background.TRANSPARENT } : {}),
+            },
         },
     }));
     const part = response.candidates?.[0]?.content?.parts?.find(p => p.inlineData);

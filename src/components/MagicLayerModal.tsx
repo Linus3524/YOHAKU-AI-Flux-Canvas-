@@ -33,7 +33,8 @@ const LAYER_COLORS = ['#7c3aed', '#0891b2', '#db2777', '#ea580c', '#16a34a', '#2
 const layerColor = (index: number) => LAYER_COLORS[index % LAYER_COLORS.length];
 
 const MODEL_INFO: Record<MagicLayerModel, { title: string; detail: string }> = {
-  gemini: { title: 'Gemini', detail: '語意辨識後逐物件分離' },
+  gemini: { title: 'Gemini（Nano Banana 2.1）', detail: '語意辨識後逐物件分離' },
+  'nano-banana-3': { title: 'Nano Banana 3（原生拆層）', detail: '一次拆出全部圖層並自動補全背景・原生透明・前景 2–5 層（需付費 Gemini Key）' },
   'gpt-image-2.5-sunburst': { title: 'GPT Image 2.5 Sunburst', detail: '精細隔離與背景補全・精細度優先' },
   'gpt-image-2.5-flare': { title: 'GPT Image 2.5 Flare', detail: '隔離與背景補全・速度優先' },
   'gpt-image-2.6-sunburst': { title: 'GPT Image 2.6 Sunburst', detail: '精細隔離與背景補全・精細度優先' },
@@ -209,7 +210,7 @@ export function MagicLayerModal({ defaultModel, hasAtlasKey, imageSrc, onClose, 
   };
 
   // GPT 2.5 / 2.6 直接輸出原生 alpha，引擎會略過三角測量；UI 同步停用，避免使用者以為要勾。
-  const nativeAlpha = hasAtlasKey && atlasModelSupportsTransparency(options.model);
+  const nativeAlpha = options.model === 'nano-banana-3' || (hasAtlasKey && atlasModelSupportsTransparency(options.model));
 
   const hasPlannedOutput = !!plan && (options.includeBackground || plan.layers.length > 0);
 
@@ -234,11 +235,15 @@ export function MagicLayerModal({ defaultModel, hasAtlasKey, imageSrc, onClose, 
                 <select
                   id="magic-layer-model"
                   value={options.model}
-                  onChange={event => set('model', event.target.value as MagicLayerModel)}
+                  onChange={event => {
+                    const model = event.target.value as MagicLayerModel;
+                    localStorage.setItem('yohaku_magic_layer_model', model); // 下次開啟沿用
+                    set('model', model);
+                  }}
                   className="h-10 w-full cursor-pointer appearance-none border border-neutral-200 bg-white pl-3 pr-9 text-sm font-medium text-neutral-900 outline-none transition-colors hover:border-neutral-400 focus:border-violet-500"
                 >
                   {(Object.keys(MODEL_INFO) as MagicLayerModel[]).map(model => {
-                    const unavailable = model !== 'gemini' && !hasAtlasKey;
+                    const unavailable = model !== 'gemini' && model !== 'nano-banana-3' && !hasAtlasKey;
                     return (
                       <option key={model} value={model} disabled={unavailable}>
                         {MODEL_INFO[model].title}{unavailable ? '（需要 Atlas Key）' : ''}

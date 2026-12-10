@@ -1,7 +1,7 @@
 // 設計大師面板 — 更加精緻的 iOS/macOS 玻璃質感介面，解決多重滾動條與按鈕沉重感
 import { atlasModelSupportsTransparency, modelSupportsSeed } from '../utils/atlasImage';
 import React, { useState } from 'react';
-import { GoogleGenAI } from '@google/genai';
+import { newGenAI } from '../ai/geminiClient';
 import { STYLE_PRESETS } from '../utils/helpers';
 import { VISUAL_STYLE_TEMPLATES } from '../skills/styles';
 import { DESIGN_MD_TEMPLATES } from '../skills/designs';
@@ -21,7 +21,7 @@ import { Smartphone, Tablet, Monitor, Globe } from 'lucide-react';
 
 const generateCollectionItemPrompts = async (theme: string, count: number, apiKey: string): Promise<string[]> => {
   if (!apiKey) throw new Error('需要 API Key');
-  const genAI = new GoogleGenAI({ apiKey });
+  const genAI = newGenAI(apiKey);
   const prompt = `Generate exactly ${count} concise mini sticker subject ideas for one coherent sticker collection.
 Theme: "${theme}".
 Each line should describe one distinct mini sticker in 3-8 words.

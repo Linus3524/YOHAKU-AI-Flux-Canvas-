@@ -1,4 +1,5 @@
 
+import { DEFAULT_GEMINI_IMAGE_MODEL, GEMINI_IMAGE_MODEL_OPTIONS, GEMINI_IMAGE_MODEL } from '../ai/geminiImageModels';
 import React, { useState, useRef, useCallback, useEffect, useMemo, forwardRef, useImperativeHandle } from 'react';
 import type { Point, CanvasElement, ImageElement, ShapeType, ShapeElement } from '../types';
 import type { AlignMode } from '../hooks/useCanvas';
@@ -46,7 +47,7 @@ interface InfiniteCanvasProps {
   outpaintingState: OutpaintingState | null;
   onUpdateOutpaintingFrame: (newFrame: { position: Point; width: number; height: number; }) => void;
   onCancelOutpainting: () => void;
-  onOutpaintingGenerate: (prompt: string, model: 'gemini' | 'gpt' | 'seedream-v5-pro' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare') => void;
+  onOutpaintingGenerate: (prompt: string, model: 'gemini' | 'nano-banana-3' | 'gpt' | 'seedream-v5-pro' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare') => void;
   onAutoPromptGenerate: (state: OutpaintingState) => Promise<string>;
   stylePresets: { id: string, name: string, label: string }[];
   onCameraAngle: (prompt: string) => void;
@@ -66,12 +67,15 @@ interface InfiniteCanvasProps {
   interactionMode: 'select' | 'hand';
   activeShapeTool: ShapeType | null;
   placingElement?: boolean;
-  onUpscale: (factor: number) => void;
+  onUpscale: (factor: number, opts?: { native?: boolean }) => void;
   onLocalUpscale?: (modelKey: 'upscale_photo' | 'upscale_anime' | 'upscale_art') => void;
   onDragStart?: () => void;
   onDragEnd?: () => void;
   generationModel?: string;
   onSetGenerationModel?: (model: string) => void;
+  /** 目前的 Gemini 生圖模型（與頂部狀態列同步） */
+  imageModel?: string;
+  onSetImageModel?: (model: string) => void;
   hasAtlasKey?: boolean;
   onUpdateMultipleElements?: (elements: CanvasElement[]) => void;
   onAlign?: (mode: AlignMode) => void;
@@ -280,6 +284,8 @@ export const InfiniteCanvas = forwardRef<CanvasApi, InfiniteCanvasProps>(({
   onDragEnd,
   generationModel = 'gemini',
   onSetGenerationModel,
+  imageModel,
+  onSetImageModel,
   hasAtlasKey = false,
   useCustomSeed = false,
   onSetUseCustomSeed,
@@ -304,7 +310,18 @@ export const InfiniteCanvas = forwardRef<CanvasApi, InfiniteCanvasProps>(({
   const [marqueeRect, setMarqueeRect] = useState<MarqueeRect | null>(null);
   const [outpaintingPrompt, setOutpaintingPrompt] = useState('');
   const [isAutoPrompting, setIsAutoPrompting] = useState(false);
-  const [outpaintModel, setOutpaintModel] = useState<'gemini' | 'gpt' | 'seedream-v5-pro' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare'>(hasAtlasKey ? 'gpt' : 'gemini');
+  type OutpaintModel = 'gemini' | 'nano-banana-3' | 'gpt' | 'seedream-v5-pro' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare';
+  // 擴圖模型：記住上次的選擇（需要 Atlas 的模型在沒有 Atlas Key 時退回 Gemini）
+  const [outpaintModel, setOutpaintModelState] = useState<OutpaintModel>(() => {
+    const saved = localStorage.getItem('yohaku_outpaint_model') as OutpaintModel | null;
+    const known = ['gemini', 'nano-banana-3', 'gpt', 'seedream-v5-pro', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare'];
+    if (saved && known.includes(saved) && (saved === 'gemini' || saved === 'nano-banana-3' || hasAtlasKey)) return saved;
+    return hasAtlasKey ? 'gpt' : 'gemini';
+  });
+  const setOutpaintModel = (model: OutpaintModel) => {
+    localStorage.setItem('yohaku_outpaint_model', model);
+    setOutpaintModelState(model);
+  };
   
   const [menuOffset, setMenuOffset] = useState<Point>({ x: 20, y: 0 }); 
   const [isDraggingMenu, setIsDraggingMenu] = useState(false);
@@ -1330,8 +1347,8 @@ export const InfiniteCanvas = forwardRef<CanvasApi, InfiniteCanvasProps>(({
                                     {/* 生圖模型 */}
                                     {(() => {
                                         const MODEL_OPTIONS_DETAILS = [
-                                            { id: 'gemini', label: 'Gemini 3 Flash / Pro', badge: 'Gemini Key', needsAtlas: false },
-                                            { id: 'gpt-image-2', label: 'GPT Image 2', badge: 'Atlas Cloud', needsAtlas: true },
+                                            ...GEMINI_IMAGE_MODEL_OPTIONS.map(g => ({ id: `gemini:${g.model}`, label: g.label, badge: g.badge, needsAtlas: false, geminiModel: g.model as string | undefined, hint: g.hint })),
+                                            { id: 'gpt-image-2', label: 'GPT Image 2', badge: 'Atlas Cloud', needsAtlas: true } as { id: string; label: string; badge: string; needsAtlas: boolean; geminiModel?: string; hint?: string },
                                             { id: 'gpt-image-2.5-sunburst', label: 'GPT Image 2.5 Sunburst', badge: 'Atlas Cloud', needsAtlas: true },
                                             { id: 'gpt-image-2.5-flare', label: 'GPT Image 2.5 Flare', badge: 'Atlas Cloud', needsAtlas: true },
                                             { id: 'gpt-image-2.6-sunburst', label: 'GPT Image 2.6 Sunburst', badge: 'Atlas Cloud', needsAtlas: true },
@@ -1342,7 +1359,19 @@ export const InfiniteCanvas = forwardRef<CanvasApi, InfiniteCanvasProps>(({
                                             { id: 'seedream-v5-pro', label: '即夢 Seedream v5 Pro', badge: 'Atlas Cloud', needsAtlas: true },
                                             { id: 'qwen-image-2', label: '通義千問 Qwen Image 2.0', badge: 'Atlas Cloud', needsAtlas: true },
                                         ];
-                                        const selectedModelOpt = MODEL_OPTIONS_DETAILS.find(opt => opt.id === generationModel) || MODEL_OPTIONS_DETAILS[0];
+                                        // Gemini 各型號都是 generationModel 'gemini'，型號本身存在 imageModel
+                                        const effectiveId = (generationModel || 'gemini') === 'gemini'
+                                            ? `gemini:${imageModel || DEFAULT_GEMINI_IMAGE_MODEL}`
+                                            : generationModel;
+                                        const selectModel = (opt: typeof MODEL_OPTIONS_DETAILS[number]) => {
+                                            if (opt.geminiModel) {
+                                                onSetGenerationModel?.('gemini');
+                                                onSetImageModel?.(opt.geminiModel);
+                                                return;
+                                            }
+                                            onSetGenerationModel?.(opt.id);
+                                        };
+                                        const selectedModelOpt = MODEL_OPTIONS_DETAILS.find(opt => opt.id === effectiveId) || MODEL_OPTIONS_DETAILS[0];
                                         return (
                                             <div className="flex flex-col gap-1.5">
                                                 <label className="text-[11px] font-medium text-gray-500">生圖模型</label>
@@ -1368,16 +1397,16 @@ export const InfiniteCanvas = forwardRef<CanvasApi, InfiniteCanvasProps>(({
                                                         >
                                                             {MODEL_OPTIONS_DETAILS.map(opt => {
                                                                 const isDisabled = opt.needsAtlas && !hasAtlasKey;
-                                                                const isSelected = opt.id === generationModel;
+                                                                const isSelected = opt.id === effectiveId;
                                                                 return (
                                                                     <button
                                                                         key={opt.id}
                                                                         type="button"
                                                                         disabled={isDisabled}
                                                                         aria-pressed={isSelected}
-                                                                        title={opt.label}
+                                                                        title={opt.hint ? `${opt.label}：${opt.hint}` : opt.label}
                                                                         onClick={() => {
-                                                                            onSetGenerationModel?.(opt.id);
+                                                                            selectModel(opt);
                                                                             setModelDropdownOpen(false);
                                                                         }}
                                                                         className={`w-full flex items-center justify-between pl-3 pr-2 py-2 text-left text-sm transition-colors ${isSelected ? 'bg-[#F5F5F7]' : 'hover:bg-[#F5F5F7]'} ${isDisabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'} gap-1.5`}
@@ -1892,6 +1921,21 @@ export const InfiniteCanvas = forwardRef<CanvasApi, InfiniteCanvasProps>(({
                                                         </div>
                                                         <span className="text-[10px] bg-blue-50 text-blue-600 px-2 py-0.5 rounded-md font-normal">
                                                             AI 重繪增強
+                                                        </span>
+                                                    </button>
+
+                                                    {/* Nano Banana 3 原生放大：不重畫內容，只補細節 */}
+                                                    <button
+                                                        onClick={() => onUpscale(upscaleFactor, { native: true })}
+                                                        title="Nano Banana 3 原生放大：保留原圖內容與構圖，只提升解析度與細節；原圖約 2K 以上可輸出 8K（需付費 Gemini Key）"
+                                                        className="w-full py-2.5 bg-white border border-gray-200 hover:bg-gray-50 text-gray-800 text-[13px] font-medium rounded-xl transition-all flex items-center justify-between px-3.5 shadow-2xs active:scale-98"
+                                                    >
+                                                        <div className="flex items-center gap-2">
+                                                            <Icon name="hd" size={17} style={{ color: '#7c3aed' }} />
+                                                            <span>Nano Banana 3 原生放大 ({upscaleFactor}x)</span>
+                                                        </div>
+                                                        <span className="text-[10px] bg-violet-50 text-violet-600 px-2 py-0.5 rounded-md font-normal">
+                                                            不重畫・最高 8K
                                                         </span>
                                                     </button>
 

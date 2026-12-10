@@ -5,7 +5,7 @@
  */
 
 import { fal } from '@fal-ai/client';
-import { GoogleGenAI } from '@google/genai';
+import { newGenAI } from '../ai/geminiClient';
 import { downloadImageAsBase64 } from './atlasImage';
 import { trimTransparentPixels, LayerResult } from './falImage';
 
@@ -218,7 +218,7 @@ export async function geminiLayerSegment(
     // ── Step 1：Gemini 語意物件偵測 ──────────────────────────────
     onProgress?.('🔍 Gemini 分析圖片語意中...');
 
-    const ai = new GoogleGenAI({ apiKey: geminiApiKey });
+    const ai = newGenAI(geminiApiKey);
     const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
     const mimeType = imageBase64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
 
