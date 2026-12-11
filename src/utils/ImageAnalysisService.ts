@@ -1,5 +1,6 @@
 
 import { newGenAI } from '../ai/geminiClient';
+import { getActiveGeminiTextModel } from '../ai/geminiTextModels';
 import { GoogleGenAI, GenerateContentResponse } from "@google/genai";
 
 /**
@@ -31,7 +32,7 @@ export const analyzeImagePrompt = async (base64Image: string, apiKey: string): P
 
   try {
     const response: GenerateContentResponse = await ai.models.generateContent({
-      model: 'gemini-3.1-flash-lite',
+      model: getActiveGeminiTextModel(),
       contents: {
         parts: [
             imagePart,

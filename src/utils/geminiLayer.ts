@@ -6,6 +6,7 @@
 
 import { fal } from '@fal-ai/client';
 import { newGenAI } from '../ai/geminiClient';
+import { getActiveGeminiTextModel } from '../ai/geminiTextModels';
 import { downloadImageAsBase64 } from './atlasImage';
 import { trimTransparentPixels, LayerResult } from './falImage';
 
@@ -223,7 +224,7 @@ export async function geminiLayerSegment(
     const mimeType = imageBase64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
 
     const response = await ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
+        model: getActiveGeminiTextModel(),
         contents: {
             parts: [
                 { inlineData: { mimeType, data: cleanBase64 } },

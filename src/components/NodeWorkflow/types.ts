@@ -82,6 +82,8 @@ export interface InpaintParams {
   maskSrc?: string;
   /** 重繪模型：Atlas（預設，GPT Image 2，可帶參考圖）或 Nano Banana 3（遮罩外完全不動）。 */
   engine?: 'atlas' | 'nano-banana-3';
+  /** 實驗性：Nano Banana 3 有參考圖時也走原生遮罩（失敗自動改走通用路線）。 */
+  nb3NativeRefs?: boolean;
 }
 export interface CompositeParams {
   /** 前景寬度佔背景寬度的百分比（1–200）。 */

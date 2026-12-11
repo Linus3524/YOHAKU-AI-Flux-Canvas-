@@ -14,6 +14,7 @@
  */
 
 import { newGenAI } from '../ai/geminiClient';
+import { getActiveGeminiTextModel } from '../ai/geminiTextModels';
 import { callAtlasImg2Img, compressForAtlas, detectClosestRatio, atlasModelSupportsTransparency, type AtlasGenerationModel } from './atlasImage';
 import { birefnetRemoveBg, selectBiRefNetModel } from './geminiLayer';
 import { triangulationMatte, isMatteTrustworthy, isCleanWhitePlate } from './triangulationMatting';
@@ -188,7 +189,7 @@ async function detectObjects(imageBase64: string, apiKey: string, options?: Part
 
     const requestedCategories = options?.categories?.length ? options.categories.join(', ') : '自動判斷最適合的類別';
     const response = await ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
+        model: getActiveGeminiTextModel(),
         contents: {
             parts: [
                 { inlineData: { mimeType, data: cleanBase64 } },
@@ -573,7 +574,7 @@ export async function describeMagicLayerRegion(
             ? `The user drew a rectangle at x=${userBox.x.toFixed(3)}, y=${userBox.y.toFixed(3)}, w=${userBox.w.toFixed(3)}, h=${userBox.h.toFixed(3)} (fractions of image width/height, origin top-left). Identify the ONE main element inside that rectangle${hint ? ` — the user calls it "${hint}"` : ''}. Return its tight bbox; it must stay inside or very close to the rectangle.`
             : `Locate the ONE element the user calls "${hint}" and return its tight bbox.`;
         const response = await ai.models.generateContent({
-            model: 'gemini-3.1-flash-lite',
+            model: getActiveGeminiTextModel(),
             contents: { parts: [
                 { inlineData: { mimeType, data: cleanBase64 } },
                 { text: `You are adding one extra editable design layer to an existing layer plan.
@@ -671,7 +672,7 @@ async function planObjectLayers(
 
         const ai = newGenAI(apiKey);
         const response = await ai.models.generateContent({
-            model: 'gemini-3.1-flash-lite',
+            model: getActiveGeminiTextModel(),
             contents: { parts: [{ text: `You are selecting editable layers from an atomic object inventory.
 The user's instruction is an EXCLUSIVE WHITELIST. Select only objects explicitly requested by the user. Do not add other detected objects, do not fill a target count, and do not require every object ID to appear.
 Create one group per item requested by the user, unless the user explicitly asks to group items together. If a requested item has multiple atomic parts, include those parts in the same group.
@@ -717,7 +718,7 @@ Objects: ${JSON.stringify(objects.map(object => ({ id: object.id, label: object.
     const ai = newGenAI(apiKey);
     try {
         const response = await ai.models.generateContent({
-            model: 'gemini-3.1-flash-lite',
+            model: getActiveGeminiTextModel(),
             contents: { parts: [{ text: `You are planning editable design layers from an atomic object inventory.
 Create exactly ${targetForegroundCount} foreground layer groups. Every object ID must appear exactly once.
 ${strategyInstruction}
@@ -815,7 +816,7 @@ async function analyzeBackground(imageBase64: string, apiKey: string): Promise<s
         const cleanBase64 = imageBase64.split(',')[1] || imageBase64;
         const mimeType = imageBase64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
         const response = await ai.models.generateContent({
-            model: 'gemini-3.1-flash-lite',
+            model: getActiveGeminiTextModel(),
             contents: {
                 parts: [
                     { inlineData: { mimeType, data: cleanBase64 } },

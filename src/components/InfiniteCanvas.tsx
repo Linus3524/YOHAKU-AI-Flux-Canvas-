@@ -1,5 +1,6 @@
 
 import { DEFAULT_GEMINI_IMAGE_MODEL, GEMINI_IMAGE_MODEL_OPTIONS, GEMINI_IMAGE_MODEL } from '../ai/geminiImageModels';
+import { GEMINI_TEXT_MODEL_OPTIONS, DEFAULT_GEMINI_TEXT_MODEL } from '../ai/geminiTextModels';
 import React, { useState, useRef, useCallback, useEffect, useMemo, forwardRef, useImperativeHandle } from 'react';
 import type { Point, CanvasElement, ImageElement, ShapeType, ShapeElement } from '../types';
 import type { AlignMode } from '../hooks/useCanvas';
@@ -76,6 +77,9 @@ interface InfiniteCanvasProps {
   /** 目前的 Gemini 生圖模型（與頂部狀態列同步） */
   imageModel?: string;
   onSetImageModel?: (model: string) => void;
+  /** 文字理解模型（看圖分析、提示詞優化、OCR、拆圖層辨識） */
+  textModel?: string;
+  onSetTextModel?: (model: string) => void;
   hasAtlasKey?: boolean;
   onUpdateMultipleElements?: (elements: CanvasElement[]) => void;
   onAlign?: (mode: AlignMode) => void;
@@ -286,6 +290,8 @@ export const InfiniteCanvas = forwardRef<CanvasApi, InfiniteCanvasProps>(({
   onSetGenerationModel,
   imageModel,
   onSetImageModel,
+  textModel,
+  onSetTextModel,
   hasAtlasKey = false,
   useCustomSeed = false,
   onSetUseCustomSeed,
@@ -1428,6 +1434,36 @@ export const InfiniteCanvas = forwardRef<CanvasApi, InfiniteCanvasProps>(({
                                                 {!hasAtlasKey && (
                                                     <p className="text-[10px] text-gray-400">輸入 Atlas Cloud Key 後可使用 GPT Image 2 / 即夢模型</p>
                                                 )}
+                                            </div>
+                                        );
+                                    })()}
+
+                                    {/* 文字理解模型：看圖分析、提示詞優化、OCR、拆圖層辨識等都用這個 */}
+                                    {(() => {
+                                        const current = textModel || DEFAULT_GEMINI_TEXT_MODEL;
+                                        const currentOpt = GEMINI_TEXT_MODEL_OPTIONS.find(o => o.model === current) || GEMINI_TEXT_MODEL_OPTIONS[0];
+                                        return (
+                                            <div className="flex flex-col gap-1.5">
+                                                <label className="text-[11px] font-medium text-gray-500" title="看圖分析、提示詞優化、OCR、魔法拆圖層的物件辨識、語意編輯等都用這個模型">文字理解模型</label>
+                                                <div className="grid grid-cols-3 gap-1 p-0.5 bg-[#f1f5f9] rounded-lg">
+                                                    {GEMINI_TEXT_MODEL_OPTIONS.map(opt => {
+                                                        const isSelected = opt.model === current;
+                                                        return (
+                                                            <button
+                                                                key={opt.model}
+                                                                type="button"
+                                                                aria-pressed={isSelected}
+                                                                title={`${opt.label}：${opt.hint}`}
+                                                                onClick={() => onSetTextModel?.(opt.model)}
+                                                                className={`flex flex-col items-center py-1.5 rounded-md transition-all ${isSelected ? 'bg-white shadow-sm text-[#5B5BF6]' : 'text-gray-500 hover:text-gray-800'}`}
+                                                            >
+                                                                <span className="text-[11px] font-bold">{opt.badge}</span>
+                                                                <span className="text-[9px] opacity-70">{opt.short}</span>
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                                <p className="text-[10px] text-gray-400 leading-snug">{currentOpt.hint}</p>
                                             </div>
                                         );
                                     })()}

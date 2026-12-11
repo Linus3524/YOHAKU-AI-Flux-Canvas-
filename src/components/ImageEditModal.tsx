@@ -1,7 +1,8 @@
 
 import { newGenAI } from '../ai/geminiClient';
+import { getActiveGeminiTextModel } from '../ai/geminiTextModels';
 import { GEMINI_IMAGE_MODEL } from '../ai/geminiImageModels';
-import { nb3MaskEdit } from '../ai/pipelines/nanoBanana3';
+import { nb3MaskEdit, getNb3MaskRefsExperimental, setNb3MaskRefsExperimental } from '../ai/pipelines/nanoBanana3';
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import { GoogleGenAI, Modality } from "@google/genai";
 import type { ImageElement, Point } from '../types';
@@ -122,6 +123,8 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({ element, onSave,
     if (saved && known.includes(saved) && (saved === 'gemini' || saved === 'nano-banana-3' || atlasKey)) return saved;
     return atlasKey ? 'gpt' : 'gemini';
   });
+  // 實驗：NB3 帶參考圖時也走原生遮罩（記住選擇）
+  const [nb3NativeRefs, setNb3NativeRefs] = useState<boolean>(() => getNb3MaskRefsExperimental());
   const setInpaintEngine = (engine: InpaintEngine) => {
     localStorage.setItem('yohaku_inpaint_engine', engine);
     setInpaintEngineState(engine);
@@ -1066,7 +1069,7 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({ element, onSave,
       const [maskHeader, maskData] = bwMaskUrl.split(',');
       const maskMime = maskHeader.match(/data:(.*);base64/)?.[1] || 'image/png';
       const response = await ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
+        model: getActiveGeminiTextModel(),
         contents: {
           parts: [
             { inlineData: { data: baseData, mimeType: baseMime } },
@@ -1347,13 +1350,14 @@ export const ImageEditModal: React.FC<ImageEditModalProps> = ({ element, onSave,
         return;
       }
 
-      // Nano Banana 3：原生「底圖＋遮罩」重繪，遮罩外像素完全保留；失敗或帶參考圖時走下面的通用路線
-      if (inpaintEngine === 'nano-banana-3' && referenceImages.length === 0) {
+      // Nano Banana 3：原生「底圖＋遮罩」重繪，遮罩外像素完全保留。
+      // 帶參考圖時預設走下面的通用路線；勾了實驗選項才把參考圖一起送進原生遮罩。失敗一律退回通用路線
+      if (inpaintEngine === 'nano-banana-3' && (referenceImages.length === 0 || nb3NativeRefs)) {
         try {
           const nb3Prompt = context.type === 'remove'
             ? `Remove whatever is in the masked area and reconstruct the background naturally, matching the surrounding texture, lighting and perspective.${context.prompt?.trim() ? ` ${context.prompt.trim()}` : ''}`
             : (context.prompt.trim() || 'Reconstruct the masked area so it blends seamlessly with the surrounding image.');
-          const edited = await nb3MaskEdit(context.baseImageSrc, bwMaskBase64Url, nb3Prompt, { apiKey, model: GEMINI_IMAGE_MODEL.nb3 });
+          const edited = await nb3MaskEdit(context.baseImageSrc, bwMaskBase64Url, nb3Prompt, { apiKey, model: GEMINI_IMAGE_MODEL.nb3 }, { references: referenceImages });
           setPreviewImageSrc(edited);
           setGenerationMetadata({ model: 'gemini', prompt: context.prompt });
           return;
@@ -2023,6 +2027,21 @@ Render the full image. Outside the white mask, keep everything as close to IMAGE
                         請在提示詞寫清楚要取用參考圖的哪個內容，避免 AI 自行猜測。
                       </span>
                     </div>
+                  )}
+
+                  {referenceImages.length > 0 && inpaintEngine === 'nano-banana-3' && (
+                    <label
+                      className="flex items-center gap-1.5 cursor-pointer select-none border-t border-gray-50 pt-2.5"
+                      title="預設：帶參考圖時改走通用重繪（參考圖支援最好，遮罩外可能輕微變動）。勾選後改用原生遮罩模式一起送參考圖，遮罩外完全不動；官方沒有這種範例，失敗會自動退回通用重繪。"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={nb3NativeRefs}
+                        onChange={e => { setNb3NativeRefs(e.target.checked); setNb3MaskRefsExperimental(e.target.checked); }}
+                        className="rounded border-gray-300 text-purple-600 focus:ring-purple-500 w-3.5 h-3.5"
+                      />
+                      <span className="text-[11.5px] font-medium text-gray-700">實驗：參考圖也走 NB3 原生遮罩（遮罩外完全不動）</span>
+                    </label>
                   )}
 
                   {/* Seed control row */}

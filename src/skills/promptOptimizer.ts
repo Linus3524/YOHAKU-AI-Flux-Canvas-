@@ -4,6 +4,7 @@
 // 輸出特徵後，在使用者原始模糊描述上進行精確優化。
 // ============================================================
 import { newGenAI } from '../ai/geminiClient';
+import { getActiveGeminiTextModel, GEMINI_TEXT_MODEL } from '../ai/geminiTextModels';
 import { SkillType } from './index';
 
 /** 每個模式的 AI 優化系統提示 */
@@ -154,9 +155,12 @@ export async function optimizePrompt(
   if (!inputContent.trim()) throw new Error('請先輸入內容');
 
   const genAI = newGenAI(apiKey);
+  const textModel = getActiveGeminiTextModel();
+  // Pro 系列不能關閉 thinking（budget 0 會被拒）→ 改用最低思考等級，並放寬上限讓思考不吃掉輸出
+  const isPro = textModel === GEMINI_TEXT_MODEL.pro;
 
   const response = await genAI.models.generateContent({
-    model: 'gemini-3.1-flash-lite',
+    model: textModel,
     contents: inputContent,
     config: {
       systemInstruction: `${systemPrompt}\n\n${USER_INSTRUCTION}`,
@@ -164,8 +168,8 @@ export async function optimizePrompt(
       // Gemini 2.5 Flash 是 thinking 模型：thinking token 會吃掉 maxOutputTokens 額度，
       // 導致實際輸出被截斷而「很短」。關閉 thinking（budget 0）讓額度全給輸出（這才是
       // 解決截斷的關鍵）；上限設適中即可——配合「精煉」指令，避免又暴衝成華麗長文。
-      maxOutputTokens: 1024,
-      thinkingConfig: { thinkingBudget: 0 },
+      maxOutputTokens: isPro ? 4096 : 1024,
+      thinkingConfig: isPro ? { thinkingLevel: 'low' as any } : { thinkingBudget: 0 },
     },
   });
 

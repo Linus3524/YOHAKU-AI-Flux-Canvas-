@@ -4,6 +4,7 @@
  */
 
 import { newGenAI } from '../ai/geminiClient';
+import { getActiveGeminiTextModel } from '../ai/geminiTextModels';
 
 export interface OcrBlock {
     text: string;
@@ -51,7 +52,7 @@ export async function detectTextBlocks(
     const mimeType = imageBase64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
 
     const response = await ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
+        model: getActiveGeminiTextModel(),
         contents: {
             parts: [
                 { inlineData: { mimeType, data: cleanBase64 } },

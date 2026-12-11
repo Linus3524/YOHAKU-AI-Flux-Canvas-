@@ -18,6 +18,7 @@
 
 import { fal } from '@fal-ai/client';
 import { newGenAI } from '../../ai/geminiClient';
+import { getActiveGeminiTextModel } from '../../ai/geminiTextModels';
 import type { SmartLayer, SmartLayerCategory } from '../../types';
 import { trimTransparentPixels } from '../../utils/falImage';
 import { compressForAtlas, detectClosestRatio, downloadImageAsBase64 } from '../../utils/atlasImage';
@@ -183,7 +184,7 @@ async function detectObjectsForSegmentation(
     const mimeType    = imageBase64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
 
     const response = await ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
+        model: getActiveGeminiTextModel(),
         contents: {
             parts: [
                 { inlineData: { mimeType, data: cleanBase64 } },
@@ -334,7 +335,7 @@ export async function describeLayerWithGemini(
         const mime  = base64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
 
         const response = await ai.models.generateContent({
-            model: 'gemini-3.1-flash-lite',
+            model: getActiveGeminiTextModel(),
             contents: {
                 parts: [
                     { inlineData: { mimeType: mime, data: clean } },
@@ -629,7 +630,7 @@ async function detectTextBlocks(
     const mimeType    = imageBase64.match(/data:(.*);base64/)?.[1] ?? 'image/png';
 
     const response = await ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
+        model: getActiveGeminiTextModel(),
         contents: {
             parts: [
                 { inlineData: { mimeType, data: cleanBase64 } },

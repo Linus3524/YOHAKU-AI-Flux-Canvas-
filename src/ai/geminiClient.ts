@@ -8,6 +8,20 @@
  */
 import { GoogleGenAI } from '@google/genai';
 import { sanitizeGeminiImageRequest } from './geminiImageModels';
+import { DEFAULT_GEMINI_TEXT_MODEL, TEXT_MODEL_FALLBACK_EVENT, isGeminiTextModel, shouldFallbackTextModel } from './geminiTextModels';
+
+/** 選用的文字模型（Flash／Pro）因權限、付費層或模型不存在失敗時，自動改用預設 Flash-Lite 重試一次 */
+async function withTextModelFallback<T>(params: any, call: (p: any) => Promise<T>): Promise<T> {
+    try {
+        return await call(params);
+    } catch (err) {
+        const model = params?.model;
+        if (!isGeminiTextModel(model) || model === DEFAULT_GEMINI_TEXT_MODEL || !shouldFallbackTextModel(err)) throw err;
+        console.warn(`[文字模型] ${model} 無法使用，改用 ${DEFAULT_GEMINI_TEXT_MODEL}`, err);
+        try { window.dispatchEvent(new CustomEvent(TEXT_MODEL_FALLBACK_EVENT, { detail: { from: model, to: DEFAULT_GEMINI_TEXT_MODEL } })); } catch { /* 非瀏覽器環境 */ }
+        return call({ ...params, model: DEFAULT_GEMINI_TEXT_MODEL });
+    }
+}
 
 /**
  * 全專案唯一的 GoogleGenAI 建構點。
@@ -16,12 +30,13 @@ import { sanitizeGeminiImageRequest } from './geminiImageModels';
  */
 export function newGenAI(apiKey: string): GoogleGenAI {
     const client = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
-    // 安全網：依模型能力剔除會被拒的參數（例：Nano Banana 3 不收 seed），所有呼叫點自動套用
+    // 安全網：依模型能力剔除會被拒的參數（例：Nano Banana 3 不收 seed）；
+    // 選用的文字模型不能用時自動退回預設。所有呼叫點自動套用
     const models = client.models;
     const gen = models.generateContent.bind(models);
     const genStream = models.generateContentStream.bind(models);
-    models.generateContent = (params) => gen(sanitizeGeminiImageRequest(params));
-    models.generateContentStream = (params) => genStream(sanitizeGeminiImageRequest(params));
+    models.generateContent = (params) => withTextModelFallback(sanitizeGeminiImageRequest(params), gen);
+    models.generateContentStream = (params) => withTextModelFallback(sanitizeGeminiImageRequest(params), genStream);
     return client;
 }
 

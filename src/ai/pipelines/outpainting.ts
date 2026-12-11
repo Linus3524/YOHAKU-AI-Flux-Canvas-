@@ -2,6 +2,7 @@ import { GenerateContentResponse } from '@google/genai';
 import type { OutpaintingState } from '../../types';
 import { callGeminiWithRetry } from '../../utils/helpers';
 import { createGeminiClient } from '../geminiClient';
+import { getActiveGeminiTextModel } from '../geminiTextModels';
 
 export async function generateOutpaintingPrompt(
     state: OutpaintingState,
@@ -15,7 +16,7 @@ export async function generateOutpaintingPrompt(
     const prompt = `Analyze this image and write a detailed prompt for Outpainting in Traditional Chinese (繁體中文). Describe the scene, lighting, and style to extend the image naturally. Output ONLY the prompt text.`;
 
     const response = await callGeminiWithRetry<GenerateContentResponse>(() => genAI.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
+        model: getActiveGeminiTextModel(),
         contents: { parts: [imagePart, { text: prompt }] },
     }));
     

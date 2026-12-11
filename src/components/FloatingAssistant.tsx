@@ -1142,7 +1142,8 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({ onAskAI, o
                             <li><span className="font-bold">Lite (極速)</span>：適合快速草稿預覽，**最大輸出解析度限制為 1K**，不支援角色/物件一致性特徵鎖定。</li>
                             <li><span className="font-bold">Flash (預設)</span>：已升級為 Nano Banana 2.1，速度與費用維持 Flash 等級，畫質、文字渲染與多輪編輯一致性提升，**支援 2K/4K 輸出**，適合日常大多數插畫與常規去背調和。</li>
                             <li><span className="font-bold">Pro (高階)</span>：速度慢但品質最佳，特別適合複雜的文字渲染與物理排版，且**支援最多 14 物件的跨圖特徵鎖定**。</li>
-                            <li><span className="font-bold">Nano Banana 3</span>：勾選透明背景時**直接輸出透明 PNG**，另支援 21:9、1:4、4:1、1:8、8:1 等新比例。另外可在各功能面板選用它做**原生放大（最高 8K、不重畫內容）、擴圖與局部重繪（遮罩外完全不動）、魔法分層（一次拆好並補全背景）**。僅限付費 Gemini Key，不支援種子碼。</li>
+                            <li><span className="font-bold">Nano Banana 3</span>：勾選透明背景時**直接輸出透明 PNG**，另支援 21:9、1:4、4:1、1:8、8:1 等新比例。另外可在各功能面板選用它做**原生放大（最高 8K、不重畫內容）、擴圖與局部重繪（遮罩外完全不動）、魔法分層（一次拆好並補全背景）**。僅限付費 Gemini Key，不支援種子碼。局部重繪帶參考圖時預設改走通用重繪；可勾「實驗：參考圖也走原生遮罩」試試遮罩外完全不動的效果。</li>
+                            <li><span className="font-bold">文字理解模型</span>：生成選單裡可切換「省錢快速（Flash-Lite，預設）／平衡（3.8 Flash）／最強（3.1 Pro）」，影響看圖分析、提示詞優化、OCR、魔法分層的物件辨識、語意編輯等。Key 沒有權限時會自動改用 Flash-Lite 並提示。頂部膠囊會同時顯示生圖與文字模型。</li>
                           </ul>
                         </div>
                       </div>

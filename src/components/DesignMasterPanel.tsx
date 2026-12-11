@@ -2,6 +2,7 @@
 import { atlasModelSupportsTransparency, modelSupportsSeed } from '../utils/atlasImage';
 import React, { useState } from 'react';
 import { newGenAI } from '../ai/geminiClient';
+import { getActiveGeminiTextModel } from '../ai/geminiTextModels';
 import { STYLE_PRESETS } from '../utils/helpers';
 import { VISUAL_STYLE_TEMPLATES } from '../skills/styles';
 import { DESIGN_MD_TEMPLATES } from '../skills/designs';
@@ -29,7 +30,7 @@ Keep them visually related, concrete, and easy to draw.
 Return ONLY the list of subjects, one per line. No numbering, no bullets, no extra text.`;
 
   const response = await genAI.models.generateContent({
-    model: 'gemini-3.1-flash-lite',
+    model: getActiveGeminiTextModel(),
     contents: prompt,
   });
 

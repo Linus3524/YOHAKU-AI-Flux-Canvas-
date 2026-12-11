@@ -46,12 +46,25 @@ export function InpaintNode({ id, data, selected }: NodeProps) {
         <select
           value={params.engine ?? 'atlas'}
           onChange={e => updateNodeData(id, { params: { ...params, engine: e.target.value as InpaintParams['engine'] } })}
-          title="Atlas 可帶參考圖；Nano Banana 3 遮罩外像素完全不動（需付費 Gemini Key，不支援參考圖）"
+          title="Atlas 可帶參考圖；Nano Banana 3 沒接參考圖時遮罩外像素完全不動，接了參考圖改走通用重繪（遮罩外可能輕微變動），需付費 Gemini Key"
           className="nodrag w-full border border-neutral-200 bg-neutral-50 px-1.5 py-1 text-[11px] focus:outline-none focus:border-neutral-400"
         >
           <option value="atlas">GPT Image 2（Atlas）</option>
           <option value="nano-banana-3">Nano Banana 3 · 遮罩外不動</option>
         </select>
+        {params.engine === 'nano-banana-3' && (
+          <label
+            className="nodrag flex items-center gap-1.5 text-[10px] text-neutral-500 cursor-pointer"
+            title="實驗功能：接了參考圖時也用原生遮罩模式（遮罩外完全不動）。官方沒有這種範例，效果不好或失敗會自動改走通用重繪。"
+          >
+            <input
+              type="checkbox"
+              checked={!!params.nb3NativeRefs}
+              onChange={e => updateNodeData(id, { params: { ...params, nb3NativeRefs: e.target.checked } })}
+            />
+            實驗：參考圖也走原生遮罩
+          </label>
+        )}
         <textarea className="nodrag w-full h-16 resize-none border border-neutral-200 p-1.5 text-[11px]" placeholder="描述塗抹區域要改成什麼…" value={params.prompt ?? ''} onChange={e => updateNodeData(id, { params: { ...params, prompt: e.target.value } })} />
         <div className="nodrag flex items-center gap-1.5">
           <button

@@ -117,7 +117,14 @@ export async function nb3MaskEdit(
     maskSrc: string,
     prompt: string,
     engine: { apiKey: string; model?: string },
-    opts: { featherPx?: number } = {},
+    opts: {
+        featherPx?: number;
+        /**
+         * 實驗性：參考圖以「一般圖片」（不加 base_image／mask 標記）接在遮罩後一起送。
+         * 官方範例沒有這種組合，效果需實測；失敗時由呼叫端退回 nb3GenericMaskEdit。
+         */
+        references?: string[];
+    } = {},
 ): Promise<string> {
     const base = await loadImage(baseSrc);
     const mask = await loadImage(maskSrc);
@@ -146,13 +153,15 @@ export async function nb3MaskEdit(
     }
     if (white === 0) throw new Error('遮罩是空的：請先塗出要重繪的區域');
     m.ctx.putImageData(md, 0, 0);
+    const refs = (opts.references ?? []).slice(0, 6);
 
     const [edited] = await runImageInteraction(engine.apiKey, {
         model: engine.model,
         input: [
             imageInput(b.canvas.toDataURL('image/png'), 'base_image'),
             imageInput(m.canvas.toDataURL('image/png'), 'mask'),
-            { type: 'text', text: prompt || 'Fill the masked area so it blends seamlessly with the surrounding image.' },
+            ...refs.map(r => imageInput(r)),
+            { type: 'text', text: (prompt || 'Fill the masked area so it blends seamlessly with the surrounding image.') + (refs.length > 0 ? `\n\n${NB3_REF_HINT}` : '') },
         ],
         responseFormat: { mime_type: 'image/png' },
     });
@@ -181,6 +190,47 @@ export async function nb3MaskEdit(
         out.ctx.drawImage(base, 0, 0, W, H);
     }
     return out.canvas.toDataURL('image/png');
+}
+
+const NB3_REF_HINT = 'The additional images after the mask are visual references only. Use them to guide what is drawn inside the masked area (subject, style, materials, colors). Do not copy their backgrounds, framing or text, and do not make a collage.';
+
+/** 實驗開關：參考圖也走 NB3 原生遮罩（預設關；在局部重繪視窗／節點勾選） */
+export const NB3_MASK_REFS_STORAGE_KEY = 'yohaku_nb3_mask_refs';
+export function getNb3MaskRefsExperimental(): boolean {
+    try { return localStorage.getItem(NB3_MASK_REFS_STORAGE_KEY) === '1'; } catch { return false; }
+}
+export function setNb3MaskRefsExperimental(on: boolean) {
+    try { localStorage.setItem(NB3_MASK_REFS_STORAGE_KEY, on ? '1' : '0'); } catch { /* ignore */ }
+}
+
+/**
+ * 通用路線：原圖＋遮罩＋參考圖一起用 generateContent 送給 Nano Banana 3（或其他 Gemini 生圖模型）。
+ * 參考圖支援度最好；代價是模型會整張重畫，遮罩外可能有輕微變動。
+ */
+export async function nb3GenericMaskEdit(
+    baseSrc: string,
+    maskSrc: string,
+    prompt: string,
+    references: string[],
+    engine: { apiKey: string; model?: string },
+): Promise<string> {
+    const part = (src: string) => { const { data, mime } = splitDataUrl(src); return { inlineData: { data, mimeType: mime } }; };
+    const edit = prompt.trim() || (references.length > 0
+        ? 'Reconstruct the WHITE region using the reference images as guidance.'
+        : 'Reconstruct the WHITE region so it blends seamlessly with the surrounding image.');
+    const text = `You are provided with an original photo (IMAGE 1) and a black-and-white mask (IMAGE 2). WHITE = the region to change. BLACK = keep the scene essentially the same — only very subtle adjustments for consistency are allowed there.
+
+Within the WHITE region, apply this change: ${edit}
+Match the surrounding lighting, color temperature, perspective and texture so the edit feels native. Render the full image.${references.length > 0 ? `\n\nThe images after IMAGE 2 are visual references only. ${NB3_REF_HINT.replace('The additional images after the mask are visual references only. ', '')}` : ''}`;
+    const ai = newGenAI(engine.apiKey);
+    const res: any = await callGeminiWithRetry(() => ai.models.generateContent({
+        model: engine.model || GEMINI_IMAGE_MODEL.nb3,
+        contents: { parts: [part(baseSrc), part(maskSrc), ...references.slice(0, 6).map(part), { text }] },
+    }));
+    for (const p of res?.candidates?.[0]?.content?.parts ?? []) {
+        if (p?.inlineData?.data) return `data:${p.inlineData.mimeType || 'image/png'};base64,${p.inlineData.data}`;
+    }
+    throw new Error('Nano Banana 3 未回傳重繪結果');
 }
 
 // ─────────────────────────── 拆圖層 ───────────────────────────

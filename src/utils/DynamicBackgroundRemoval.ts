@@ -3,6 +3,7 @@ import { generateOneImage, type ImageEngineConfig } from '../ai/generateImage';
 import { birefnetRemoveBg } from './geminiLayer';
 import { getClosestAspectRatio } from './helpers';
 import { createGeminiClient } from '../ai/geminiClient';
+import { getActiveGeminiTextModel } from '../ai/geminiTextModels';
 import { triangulationMatte, isMatteTrustworthy, isCleanWhitePlate } from './triangulationMatting';
 
 // Helper to load image
@@ -74,7 +75,7 @@ const analyzeIsolationBackgroundSemantic = async (
     const cleanBase64 = imageSrc.split(',')[1] || imageSrc;
     const mimeType = imageSrc.match(/data:(.*);base64/)?.[1] ?? 'image/png';
     const response = await ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
+        model: getActiveGeminiTextModel(),
         contents: { parts: [
             { inlineData: { mimeType, data: cleanBase64 } },
             { text: `You choose the best solid isolation background color for cutting out the MAIN SUBJECT of this image. The background will be removed by software matting afterwards, so it must maximize contrast against the subject AND must never tint the subject.

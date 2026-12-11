@@ -36,6 +36,7 @@ import { ShapePropertyPanel } from './components/ShapePropertyPanel';
 import { ArrowPropertyPanel } from './components/ArrowPropertyPanel';
 import { FloatingAssistant } from './components/FloatingAssistant'; 
 import { VALID_GEMINI_IMAGE_MODELS, DEFAULT_GEMINI_IMAGE_MODEL } from './ai/geminiImageModels';
+import { getActiveGeminiTextModel, geminiTextModelLabel, TEXT_MODEL_FALLBACK_EVENT, TEXT_MODEL_STORAGE_KEY } from './ai/geminiTextModels';
 import { ArtboardPanel, downloadArtboard, downloadMultipleArtboards, exportArtboardsAsPDF, exportArtboardAsImage, dataUrlBytes } from './features/artboard';
 import type { ArtboardExportSettings } from './features/artboard';
 import { useCanvas } from './hooks/useCanvas';
@@ -89,6 +90,26 @@ const App: React.FC = () => {
     localStorage.setItem('yohaku_image_model', model);
     setImageModel(model);
   };
+
+  // --- Text (understanding) Model Selection ---
+  const [textModel, setTextModel] = useState<string>(() => getActiveGeminiTextModel());
+  const handleSetTextModel = (model: string) => {
+    localStorage.setItem(TEXT_MODEL_STORAGE_KEY, model);
+    setTextModel(model);
+  };
+  // 選用的 Flash／Pro 不能用（Key 權限、付費層）時，geminiClient 已自動改用 Flash-Lite → 這裡提示一次
+  useEffect(() => {
+    let notified = false;
+    const onFallback = (e: Event) => {
+      if (notified) return;
+      notified = true;
+      const from = (e as CustomEvent).detail?.from as string | undefined;
+      showToast(`${from ? geminiTextModelLabel(from) : '所選文字模型'} 目前無法使用（可能需要付費 Key），已改用 Flash-Lite 完成`);
+      setTimeout(() => { notified = false; }, 60_000);
+    };
+    window.addEventListener(TEXT_MODEL_FALLBACK_EVENT, onFallback);
+    return () => window.removeEventListener(TEXT_MODEL_FALLBACK_EVENT, onFallback);
+  }, [showToast]);
 
   // --- Artboard Panel persistent tracking ---
   const [lastSelectedArtboardId, setLastSelectedArtboardId] = useState<string | null>(null);
@@ -1661,6 +1682,7 @@ const App: React.FC = () => {
           isKeyValid={isKeyValid}
           generationModel={generationModel}
           imageModel={imageModel}
+          textModel={textModel}
           storageStatus={storageStatus}
           onOpenKeyModal={() => setShowKeyModal(true)}
         />
@@ -1752,6 +1774,8 @@ const App: React.FC = () => {
         onSetGenerationModel={handleSetGenerationModel}
         imageModel={imageModel}
         onSetImageModel={handleSetImageModel}
+        textModel={textModel}
+        onSetTextModel={handleSetTextModel}
         hasAtlasKey={!!atlasApiKey}
         hasFalKey={!!falApiKey}
         onBiRefNetRemoveBackground={handleBiRefNetRemoveBackground}

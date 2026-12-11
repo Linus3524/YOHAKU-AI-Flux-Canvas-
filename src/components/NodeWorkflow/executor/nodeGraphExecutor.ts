@@ -2,7 +2,7 @@
 // #3 階段 A：線性鏈 + 本機去背。重用 src/ai/pipelines/* 現成函式，不重寫 AI 邏輯。
 // 中間結果只在本函式回傳的 Map（記憶體），呼叫端不得寫進 graph 存檔。
 import { GEMINI_IMAGE_MODEL } from '../../../ai/geminiImageModels';
-import { nb3MaskEdit, nb3DecomposeLayers } from '../../../ai/pipelines/nanoBanana3';
+import { nb3MaskEdit, nb3GenericMaskEdit, nb3DecomposeLayers } from '../../../ai/pipelines/nanoBanana3';
 import type { GraphNode, GraphEdge, NodeGraphData, NodeRunStatus, AdjustmentsParams, ApplyStyleParams, BrandKitParams, CameraAngleParams, CompositeParams, CopyStyleParams, CrossPlatformParams, ImageGenParams, InpaintParams, LayerSplitParams, LineStickerParams, NodeKind, OutpaintParams, ProductMarketingParams, PromptOptimizeParams, RemoveBgParams, UpscaleParams } from '../types';
 import type { Part } from '@google/genai';
 import type { ImageElement, OutpaintingState } from '../../../types';
@@ -656,9 +656,22 @@ async function runInpaint(
   if (!mask) throw new Error('AI 局部重繪需要遮罩：請按節點上的「繪製遮罩」，或接一張黑白遮罩圖');
   const references = images.filter(src => src !== source && src !== mask);
   if (useNb3) {
-    if (references.length > 0) throw new Error('Nano Banana 3 局部重繪不支援參考圖：請移除「參考」連線，或改選 GPT Image 2（Atlas）');
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    return nb3MaskEdit(source, mask, params.prompt ?? '', { apiKey: engine.geminiApiKey!, model: GEMINI_IMAGE_MODEL.nb3 });
+    const nb3 = { apiKey: engine.geminiApiKey!, model: GEMINI_IMAGE_MODEL.nb3 };
+    const prompt = params.prompt ?? '';
+    // 沒參考圖：原生遮罩（遮罩外完全不動）
+    if (references.length === 0) return nb3MaskEdit(source, mask, prompt, nb3);
+    // 有參考圖 + 勾了實驗選項：先試原生遮罩帶參考圖，失敗再走通用路線
+    if (params.nb3NativeRefs) {
+      try {
+        return await nb3MaskEdit(source, mask, prompt, nb3, { references });
+      } catch (err) {
+        if ((err as any)?.name === 'AbortError') throw err;
+        console.warn('[節點局部重繪] NB3 原生遮罩＋參考圖失敗，改用通用路線', err);
+      }
+    }
+    // 有參考圖：通用路線（同樣是 NB3，參考圖支援最好，遮罩外可能輕微變動）
+    return nb3GenericMaskEdit(source, mask, prompt, references, nb3);
   }
   if (references.length > 6) throw new Error('局部重繪最多支援 6 張額外參考圖（加上原圖與遮罩共 8 張）');
   return callAtlasInpaint(params.prompt ?? '', source, mask, engine.atlasApiKey, references, undefined, signal);
