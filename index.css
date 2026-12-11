@@ -84,3 +84,16 @@ input[type='range'].slider-thumb-sm::-moz-range-thumb {
   flex-shrink: 0;
   font-variation-settings: 'opsz' 24, 'wght' 325, 'FILL' 0, 'GRAD' 0;
 }
+
+/* ── 文字物件編輯層 ────────────────────────────────────────────────────────
+ * 編輯時畫面上看到的是底下的 SVG 文字，上面疊一層「文字透明」的 textarea 負責游標與反白。
+ * 瀏覽器預設會把反白的文字改成系統的反白字色（黑／白），透明字就被畫出來，
+ * 跟 SVG 文字疊在一起又稍微錯位 → 反白時只留背景色，字維持透明。 */
+textarea.text-edit-overlay::selection {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  background: rgba(91, 91, 246, 0.28);
+}
+textarea.text-edit-overlay {
+  -webkit-text-fill-color: transparent;
+}

@@ -1831,7 +1831,8 @@ const getShapePath = (shapeEl: ShapeElement, w: number, h: number) => {
                                                 zIndex: 10,
                                                 pointerEvents: 'auto',
                                             }}
-                                            className="cursor-text"
+                                            // text-edit-overlay：反白時不顯示系統字色，只留底色（見 index.css）
+                                            className="cursor-text text-edit-overlay"
                                         />
                                     )}
                                 </div>
