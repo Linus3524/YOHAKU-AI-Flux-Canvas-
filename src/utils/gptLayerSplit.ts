@@ -22,6 +22,10 @@ import { trimTransparentPixels, LayerResult } from './falImage';
 import { detectBackgroundColor } from './imageProcessing';
 
 export type MagicLayerModel = 'gemini' | 'nano-banana-3' | 'gpt-image-2' | 'seedream-v5-pro' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare';
+/** 與 ai/pipelines/nanoBanana3 的 NB3_MIN/MAX_FOREGROUND 一致（這裡不 import，避免循環依賴） */
+const NB3_FOREGROUND_MIN = 2;
+const NB3_FOREGROUND_MAX = 5;
+
 export type MagicLayerGroupingStrategy = 'smart' | 'separate' | 'category' | 'custom';
 
 /** 規劃層內的原子物件。保留下來才能在面板上把一層「拆開」回各個成員。 */
@@ -703,7 +707,12 @@ Objects: ${JSON.stringify(objects.map(object => ({ id: object.id, label: object.
     const requested = typeof options.layerCount === 'number'
         ? options.layerCount - (options.includeBackground === false ? 0 : 1)
         : Math.min(8, Math.max(1, Math.ceil(objects.length * 0.7)));
-    const targetForegroundCount = Math.max(1, Math.min(objects.length, requested));
+    // Nano Banana 3：層數「自動」時控制在單次請求的 2–5 層（最便宜、各層出自同一次生成最一致）；
+    // 使用者自己指定更多層時不限制，執行時會自動分批
+    const nb3Capped = options.model === 'nano-banana-3' && typeof options.layerCount !== 'number'
+        ? Math.min(NB3_FOREGROUND_MAX, Math.max(Math.min(NB3_FOREGROUND_MIN, objects.length), requested))
+        : requested;
+    const targetForegroundCount = Math.max(1, Math.min(objects.length, nb3Capped));
     if (objects.length <= targetForegroundCount) {
         return {
             detectedObjectCount: objects.length,

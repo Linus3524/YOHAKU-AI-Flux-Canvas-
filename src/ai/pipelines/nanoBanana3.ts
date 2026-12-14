@@ -305,8 +305,11 @@ async function decomposeRaw(
         c.ctx.drawImage(li, 0, 0, W, H);
         return c.canvas.toDataURL('image/png');
     }));
+    // 除錯：在主控台設 window.__nb3Debug = [] 可保留模型原始輸出（去色邊／去重之前）
+    const dbg = (globalThis as any).__nb3Debug;
+    if (Array.isArray(dbg)) dbg.push({ hint: opts.hint, layers: resized });
     // 前景層邊緣常帶模型想像底色的溢色（實測為藍色）→ 反推底色並扣除
-    const cleanFg = await Promise.all(resized.slice(1).map(l => defringeLayer(l)));
+    const cleanFg = await Promise.all(resized.slice(1).map((l, i) => defringeLayer(l, `第 ${i + 1} 層`)));
     // 模型偶爾多回一張「整組前景合併」的圖層（例：人物＋桌子＋招牌一起），與單獨的層重複 → 去重
     const { layers: dedupedFg, compositeIdx } = await dedupeForegroundLayers(cleanFg, W, H);
     return { background: resized[0], dedupedFg, compositeIdx, width: W, height: H };
@@ -440,14 +443,14 @@ export function defringeImageData(d: Uint8ClampedArray, W: number, H: number): D
 }
 
 /** 對一張前景層去溢色（見 defringeImageData） */
-export async function defringeLayer(src: string): Promise<string> {
+export async function defringeLayer(src: string, tag = ''): Promise<string> {
     const img = await loadImage(src);
     const W = img.naturalWidth, H = img.naturalHeight;
     const { canvas, ctx } = canvasOf(W, H);
     ctx.drawImage(img, 0, 0);
     const id = ctx.getImageData(0, 0, W, H);
     const st = defringeImageData(id.data, W, H);
-    if (st.key) console.info(`[NB3 拆層] 偵測到邊緣溢色 rgb(${st.key.map(Math.round).join(',')})，已修正 ${st.unmixed} 個半透明像素、${st.ringFixed} 個外圈像素`);
+    if (st.key) console.info(`[NB3 拆層] ${tag}偵測到邊緣溢色 rgb(${st.key.map(Math.round).join(',')})，已修正 ${st.unmixed} 個半透明像素、${st.ringFixed} 個外圈像素`);
     ctx.putImageData(id, 0, 0);
     return canvas.toDataURL('image/png');
 }
@@ -559,58 +562,220 @@ async function trimToContent(src: string, W: number, H: number) {
     return { src: out.canvas.toDataURL('image/png'), x: minX, y: minY, w, h };
 }
 
+// ─────────────────── 對位：把重新生成的圖層對回原圖 ───────────────────
+
+const REG_RES = 256;          // 比對用的低解析度長邊
+const REG_SAMPLES = 500;
+const REG_SCALE_MIN = 0.6, REG_SCALE_MAX = 1.4;
+const REG_MAX_SHIFT = 0.25;   // 中心最多偏移畫面的 25%
+const REG_MIN_GAIN_RATIO = 0.25; // 吻合度至少改善 25%
+const REG_SINGLE_OBJECT = 0.9;   // 最大連通塊占全部不透明像素的比例
+
+/** 低解析 alpha 的最大連通塊比例（8 連通，alpha > 32） */
+function largestComponentRatio(d: Uint8ClampedArray, w: number, h: number): number {
+    const on = new Uint8Array(w * h);
+    let total = 0;
+    for (let i = 0; i < w * h; i++) if (d[i * 4 + 3] > 32) { on[i] = 1; total++; }
+    if (total === 0) return 0;
+    const seen = new Uint8Array(w * h);
+    let largest = 0;
+    const stack: number[] = [];
+    for (let i = 0; i < w * h; i++) {
+        if (!on[i] || seen[i]) continue;
+        let size = 0;
+        seen[i] = 1; stack.push(i);
+        while (stack.length) {
+            const p = stack.pop()!;
+            size++;
+            const x = p % w, y = (p / w) | 0;
+            for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+                const xx = x + dx, yy = y + dy;
+                if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                const q = yy * w + xx;
+                if (on[q] && !seen[q]) { seen[q] = 1; stack.push(q); }
+            }
+        }
+        if (size > largest) largest = size;
+    }
+    return largest / total;
+}
+const REG_MIN_GAIN = 3;       // 至少要比原位置吻合這麼多（0–60 的平均色差）才套用（另有比例門檻）
+const REG_MAX_SCORE = 30;     // 最佳結果本身也要夠吻合，避免對到不相干的地方
+
+type Trimmed = { src: string; x: number; y: number; w: number; h: number };
+
 /**
- * 魔法分層用：一次拆層，結果轉成既有 LayerResult（背景鋪滿、物件裁到內容並記錄原位），
- * 放置／重做沿用原本的畫布邏輯。
- *
- * @param labels 規劃階段確認的物件名稱（英文佳），依序要求模型輸出；回傳的前景層與之一一對應
- * @returns [背景?, ...前景]；前景以 labels 的索引標在 planIndex
+ * 在縮放 0.6–1.4 倍、中心位移 ≤ 25% 的範圍內，找出這層跟原圖最吻合的位置（色差截斷在 60，
+ * 被遮住、由模型補畫的部分對不上也不會主導結果）。明顯更好才套用，否則維持原位。
  */
-export async function nb3SplitToLayerResults(
+export async function registerLayerToSource(t: Trimmed, srcImg: HTMLImageElement, W: number, H: number): Promise<Trimmed> {
+    const f = REG_RES / Math.max(W, H);
+    const sw = Math.max(1, Math.round(W * f)), sh = Math.max(1, Math.round(H * f));
+    const sc = canvasOf(sw, sh);
+    sc.ctx.drawImage(srcImg, 0, 0, sw, sh);
+    const sd = sc.ctx.getImageData(0, 0, sw, sh).data;
+
+    const layerImg = await loadImage(t.src);
+    const lw = Math.max(1, Math.round(t.w * f)), lh = Math.max(1, Math.round(t.h * f));
+    const lc = canvasOf(lw, lh);
+    lc.ctx.drawImage(layerImg, 0, 0, lw, lh);
+    const ld = lc.ctx.getImageData(0, 0, lw, lh).data;
+    const pts: number[][] = [];
+    for (let y = 0; y < lh; y++) for (let x = 0; x < lw; x++) {
+        const i = (y * lw + x) * 4;
+        if (ld[i + 3] > 230) pts.push([x, y, ld[i], ld[i + 1], ld[i + 2]]);
+    }
+    if (pts.length < 30) return t; // 太細（例如只有細線文字）→ 不對位
+    // 多個分開的物件在同一層（文字、徽章＋圖示列…）時，整層一起縮放位移對不準，反而會被拉到錯的地方
+    // → 只對「基本上是單一物件」的層對位（最大連通塊占九成以上）
+    if (largestComponentRatio(ld, lw, lh) < REG_SINGLE_OBJECT) return t;
+    const step = Math.max(1, Math.floor(pts.length / REG_SAMPLES));
+    const S = pts.filter((_, k) => k % step === 0);
+
+    const score = (X: number, Y: number, s: number) => {
+        let sum = 0;
+        for (const p of S) {
+            const u = Math.round(X + s * p[0]), v = Math.round(Y + s * p[1]);
+            if (u < 0 || v < 0 || u >= sw || v >= sh) { sum += 60; continue; }
+            const j = (v * sw + u) * 4;
+            sum += Math.min(60, (Math.abs(sd[j] - p[2]) + Math.abs(sd[j + 1] - p[3]) + Math.abs(sd[j + 2] - p[4])) / 3);
+        }
+        return sum / S.length;
+    };
+
+    const identity = score(t.x * f, t.y * f, 1);
+    let best = { X: t.x * f, Y: t.y * f, s: 1, v: identity };
+    // 只在模型原本位置附近找（中心位移 ≤ 畫面 25%），避免多物件層對到遠處相似的東西
+    const cx0 = t.x * f + lw / 2, cy0 = t.y * f + lh / 2;
+    const rx = sw * REG_MAX_SHIFT, ry = sh * REG_MAX_SHIFT;
+    for (let s = REG_SCALE_MIN; s <= REG_SCALE_MAX + 1e-9; s += 0.025) {
+        for (let dy = -ry; dy <= ry; dy += 2) {
+            for (let dx = -rx; dx <= rx; dx += 2) {
+                const X = cx0 + dx - (lw * s) / 2, Y = cy0 + dy - (lh * s) / 2;
+                const v = score(X, Y, s);
+                if (v < best.v) best = { X, Y, s, v };
+            }
+        }
+    }
+    const c0 = { ...best };
+    for (let s = c0.s - 0.03; s <= c0.s + 0.03 + 1e-9; s += 0.005) {
+        for (let Y = c0.Y - 3; Y <= c0.Y + 3; Y += 0.5) {
+            for (let X = c0.X - 3; X <= c0.X + 3; X += 0.5) {
+                const v = score(X, Y, s);
+                if (v < best.v) best = { X, Y, s, v };
+            }
+        }
+    }
+    if (best.v > REG_MAX_SCORE || identity - best.v < Math.max(REG_MIN_GAIN, identity * REG_MIN_GAIN_RATIO)) return t;
+
+    // 以全解析度重畫到原圖座標（超出畫面的部分自動裁掉），再裁到內容外框
+    const full = canvasOf(W, H);
+    full.ctx.imageSmoothingQuality = 'high';
+    full.ctx.drawImage(layerImg, best.X / f, best.Y / f, t.w * best.s, t.h * best.s);
+    const placed = await trimToContent(full.canvas.toDataURL('image/png'), W, H);
+    console.info(`[NB3 拆層] 圖層重新對位：縮放 ${best.s.toFixed(3)}，位移 (${Math.round(best.X / f - t.x)}, ${Math.round(best.Y / f - t.y)})px，吻合度 ${identity.toFixed(1)} → ${best.v.toFixed(1)}`);
+    return placed ?? t;
+}
+
+/** 分批時每批的「其他所有前景」層：讓每次的背景都把全部物件拿掉，本身最後丟掉 */
+const NB3_CATCH_ALL = '"every other foreground element in the image (people, objects, text, decorations) that is not listed above" — a throwaway layer so the background contains no foreground at all';
+/** 分批時每批最多列出幾個物件（再加一層「其他所有前景」＝ 5 層前景上限） */
+const NB3_BATCH_ITEMS = NB3_MAX_FOREGROUND - 1;
+
+/** 規劃 n 個物件需要送幾次 NB3 請求（≤ 5 一次；超過則每批 4 個＋其他） */
+export function nb3RequestCount(n: number): number {
+    if (n <= 0) return 0;
+    if (n >= NB3_MIN_FOREGROUND && n <= NB3_MAX_FOREGROUND) return 1;
+    return Math.max(1, Math.ceil(n / NB3_BATCH_ITEMS));
+}
+
+type Nb3Layer = import('../../utils/falImage').LayerResult & { planIndex?: number };
+
+/** 單次 NB3 請求：回傳背景與「依標籤順序」的前景（被去重移除者為 null） */
+async function splitOnce(
     src: string,
     engine: { apiKey: string; model?: string },
-    opts: { labels: string[]; includeBackground: boolean; extraHint?: string },
-): Promise<Array<import('../../utils/falImage').LayerResult & { planIndex?: number }>> {
-    const n = opts.labels.length;
+    labels: string[],
+    extraHint?: string,
+): Promise<{ background: string; fg: Array<string | null>; W: number; H: number }> {
+    const n = labels.length;
     const hint = [
         `Return exactly ${n} foreground layers after the background layer, one per element, in exactly this order:`,
-        opts.labels.map((l, i) => `(${i + 1}) ${l}`).join('; ') + '.',
+        labels.map((l, i) => `(${i + 1}) ${l}`).join('; ') + '.',
         'Anything not listed belongs to the background layer. Do not add extra layers.',
-        opts.extraHint || '',
+        extraHint || '',
     ].filter(Boolean).join(' ');
     const raw = await decomposeRaw(src, engine, { layerCount: n + 1, hint });
-    const W = raw.width, H = raw.height;
-    // 對應規劃標籤：移除重複層後剩下的數量 ≥ 標籤數 → 多出來的是合併層，依剩下的順序對應；
+    // 對應標籤：移除重複層後剩下的數量 ≥ 標籤數 → 多出來的是合併層，依剩下的順序對應；
     // 否則保留原位置（被移除的位置當成該物件失敗），避免後面的層全部錯位
     let keptIdx = raw.dedupedFg.map((l, i) => (l ? i : -1)).filter(i => i >= 0);
     // 層數比標籤多：多出來的通常是合併層 → 先丟掉扣除後保留的合併層
     for (const ci of raw.compositeIdx) if (keptIdx.length > n) keptIdx = keptIdx.filter(i => i !== ci);
     const kept = keptIdx.map(i => raw.dedupedFg[i] as string);
-    const fgSlots: Array<string | null> = kept.length >= n ? kept : raw.dedupedFg;
-    const layers = [raw.background, ...fgSlots];
+    const fg: Array<string | null> = (kept.length >= n ? kept : raw.dedupedFg).slice(0, n);
+    return { background: raw.background, fg, W: raw.width, H: raw.height };
+}
 
-    const results: Array<import('../../utils/falImage').LayerResult & { planIndex?: number }> = [];
-    if (opts.includeBackground && raw.background) {
+/**
+ * 魔法分層用：NB3 拆層，結果轉成既有 LayerResult（背景鋪滿、物件裁到內容並記錄原位），
+ * 放置／重做沿用原本的畫布邏輯。
+ *
+ * NB3 一次只能拆前景 2–5 層：
+ *  - 2–5 個物件：一次請求
+ *  - 其他數量：分批，每批最多 4 個物件＋一層「其他所有前景」（讓每批的背景都是乾淨的），
+ *    各批同時送出，背景取第一批
+ *
+ * @param labels 規劃階段確認的物件描述，依序要求模型輸出；回傳的前景層以 planIndex 對應
+ * @returns [背景?, ...前景]
+ */
+export async function nb3SplitToLayerResults(
+    src: string,
+    engine: { apiKey: string; model?: string },
+    opts: { labels: string[]; includeBackground: boolean; extraHint?: string },
+): Promise<Nb3Layer[]> {
+    const total = opts.labels.length;
+    const batches: Array<{ start: number; labels: string[]; catchAll: boolean }> = [];
+    if (nb3RequestCount(total) === 1) {
+        batches.push({ start: 0, labels: opts.labels, catchAll: false });
+    } else {
+        for (let start = 0; start < total; start += NB3_BATCH_ITEMS) {
+            batches.push({ start, labels: opts.labels.slice(start, start + NB3_BATCH_ITEMS), catchAll: true });
+        }
+    }
+    if (batches.length > 1) console.info(`[NB3 拆層] ${total} 個物件分 ${batches.length} 次請求`);
+
+    const outs = await Promise.all(batches.map(b =>
+        splitOnce(src, engine, b.catchAll ? [...b.labels, NB3_CATCH_ALL] : b.labels, opts.extraHint)));
+    const { W, H } = outs[0];
+    const srcImg = await loadImage(src);
+
+    const results: Nb3Layer[] = [];
+    if (opts.includeBackground && outs[0].background) {
         results.push({
-            base64: raw.background, isBackground: true,
+            base64: outs[0].background, isBackground: true,
             cropRatioX: 0, cropRatioY: 0, cropRatioW: 1, cropRatioH: 1,
             pixelWidth: W, pixelHeight: H, name: '背景',
         });
     }
-    const fg = layers.slice(1);
-    for (let i = 0; i < fg.length && i < n; i++) {
-        const layer = fg[i];
-        if (!layer) continue; // 重複層已移除：交由呼叫端標成失敗
-        const t = await trimToContent(layer, W, H);
-        if (!t) continue; // 空層：交由呼叫端標成失敗
-        const bbox = { x: t.x / W, y: t.y / H, w: t.w / W, h: t.h / H };
-        results.push({
-            base64: t.src,
-            cropRatioX: bbox.x, cropRatioY: bbox.y, cropRatioW: bbox.w, cropRatioH: bbox.h,
-            pixelWidth: t.w, pixelHeight: t.h,
-            bbox, bboxW: bbox.w, bboxH: bbox.h,
-            planIndex: i,
-        });
+    for (let bi = 0; bi < batches.length; bi++) {
+        const b = batches[bi];
+        const fg = outs[bi].fg;
+        for (let i = 0; i < b.labels.length; i++) { // 「其他所有前景」在最後，不會被取到
+            const layer = fg[i];
+            if (!layer) continue; // 重複層已移除：交由呼叫端標成失敗
+            const trimmed = await trimToContent(layer, W, H);
+            if (!trimmed) continue; // 空層：交由呼叫端標成失敗
+            // NB3 是重新生成每一層，常把物件畫大／畫偏 → 跟原圖比對後重新對位
+            const t = await registerLayerToSource(trimmed, srcImg, W, H);
+            const bbox = { x: t.x / W, y: t.y / H, w: t.w / W, h: t.h / H };
+            results.push({
+                base64: t.src,
+                cropRatioX: bbox.x, cropRatioY: bbox.y, cropRatioW: bbox.w, cropRatioH: bbox.h,
+                pixelWidth: t.w, pixelHeight: t.h,
+                bbox, bboxW: bbox.w, bboxH: bbox.h,
+                planIndex: b.start + i,
+            });
+        }
     }
     return results;
 }

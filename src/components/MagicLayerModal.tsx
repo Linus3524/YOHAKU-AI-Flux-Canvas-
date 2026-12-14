@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { nb3RequestCount } from '../ai/pipelines/nanoBanana3';
 import { Icon } from './Icon';
 import {
   DEFAULT_MAGIC_LAYER_OPTIONS,
@@ -34,7 +35,7 @@ const layerColor = (index: number) => LAYER_COLORS[index % LAYER_COLORS.length];
 
 const MODEL_INFO: Record<MagicLayerModel, { title: string; detail: string }> = {
   gemini: { title: 'Gemini（Nano Banana 2.1）', detail: '語意辨識後逐物件分離' },
-  'nano-banana-3': { title: 'Nano Banana 3（原生拆層）', detail: '一次拆出全部圖層並自動補全背景・原生透明・前景 2–5 層（需付費 Gemini Key）' },
+  'nano-banana-3': { title: 'Nano Banana 3（原生拆層）', detail: '一次拆出全部圖層並自動補全背景・原生透明・單次前景 2–5 層，超過自動分批（需付費 Gemini Key）' },
   'gpt-image-2.5-sunburst': { title: 'GPT Image 2.5 Sunburst', detail: '精細隔離與背景補全・精細度優先' },
   'gpt-image-2.5-flare': { title: 'GPT Image 2.5 Flare', detail: '隔離與背景補全・速度優先' },
   'gpt-image-2.6-sunburst': { title: 'GPT Image 2.6 Sunburst', detail: '精細隔離與背景補全・精細度優先' },
@@ -542,7 +543,11 @@ export function MagicLayerModal({ defaultModel, hasAtlasKey, imageSrc, onClose, 
         </div>
 
         <footer className="flex items-center justify-between border-t border-neutral-200 px-5 py-3.5">
-          <span className="text-xs text-neutral-500">{MODEL_INFO[options.model].title} · {plan ? `${plan.layers.length + (options.includeBackground ? 1 : 0)} 層` : options.layerCount === 'auto' ? '自動層數' : `${options.layerCount} 層目標`}</span>
+          <span className="text-xs text-neutral-500">{MODEL_INFO[options.model].title} · {plan ? `${plan.layers.length + (options.includeBackground ? 1 : 0)} 層` : options.layerCount === 'auto' ? '自動層數' : `${options.layerCount} 層目標`}
+            {options.model === 'nano-banana-3' && plan && nb3RequestCount(plan.layers.length) > 1 && (
+              <span className="ml-1 text-amber-600">· 超過單次上限，將分 {nb3RequestCount(plan.layers.length)} 次請求（費用約 {nb3RequestCount(plan.layers.length)} 倍）</span>
+            )}
+          </span>
           <div className="flex gap-2">
             <button type="button" onClick={onClose} className="h-9 border border-neutral-200 px-3 text-sm text-neutral-600 hover:bg-neutral-50">取消</button>
             {plan && <button type="button" onClick={analyze} disabled={isAnalyzing || isAdding} className="h-9 border border-violet-200 px-3 text-sm text-violet-700 hover:bg-violet-50 disabled:opacity-50">重新分析</button>}

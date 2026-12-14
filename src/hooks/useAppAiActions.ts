@@ -6,7 +6,7 @@ import { cacheImage } from '../utils/imageCache';
 import { birefnetRemoveBg } from '../utils/geminiLayer';
 import { DEFAULT_MAGIC_LAYER_OPTIONS, gptLayerSegment, magicLayerNeedsBackground, type MagicLayerModel, type MagicLayerOptions, type MagicLayerPlanItem } from '../utils/gptLayerSplit';
 import type { LayerResult } from '../utils/falImage';
-import { nb3SplitToLayerResults, NB3_MIN_FOREGROUND, NB3_MAX_FOREGROUND } from '../ai/pipelines/nanoBanana3';
+import { nb3SplitToLayerResults, nb3RequestCount, NB3_MIN_FOREGROUND, NB3_MAX_FOREGROUND } from '../ai/pipelines/nanoBanana3';
 import { GEMINI_IMAGE_MODEL } from '../ai/geminiImageModels';
 import { detectTextBlocks } from '../utils/ocrService';
 import { splitStickerCollectionDetailed } from '../utils/imageProcessing';
@@ -178,12 +178,10 @@ export const useAppAiActions = ({
           showToast('⚠️ 找不到已確認的分層規劃，請重新分析');
           return;
       }
-      // Nano Banana 3 一次最多拆 6 層（含背景）→ 前景超出範圍時改走 Gemini 逐物件分離
-      if (selectedModel === 'nano-banana-3'
-          && (plan.layers.length < NB3_MIN_FOREGROUND || plan.layers.length > NB3_MAX_FOREGROUND)) {
-          showToast(`ℹ️ Nano Banana 3 一次可拆 ${NB3_MIN_FOREGROUND}–${NB3_MAX_FOREGROUND} 個物件，這次 ${plan.layers.length} 個，改用 Gemini 逐物件分離`);
-          selectedModel = 'gemini';
-          options = { ...options, model: 'gemini' };
+      // Nano Banana 3 一次只能拆前景 2–5 層；超出時 nb3SplitToLayerResults 會自動分批送出
+      if (selectedModel === 'nano-banana-3') {
+          const requests = nb3RequestCount(plan.layers.length);
+          if (requests > 1) showToast(`ℹ️ ${plan.layers.length} 個物件超過 Nano Banana 3 單次上限，將分 ${requests} 次請求同時處理`);
       }
       // 透明底的原圖沒有背景可補：直接略過背景層，不佔一次生成、也不會多出一張白底。
       if (options.includeBackground && !(await magicLayerNeedsBackground(el.src, plan.layers))) {
