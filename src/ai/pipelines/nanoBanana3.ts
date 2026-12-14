@@ -305,44 +305,57 @@ async function decomposeRaw(
         c.ctx.drawImage(li, 0, 0, W, H);
         return c.canvas.toDataURL('image/png');
     }));
-    // 前景層邊緣常帶模型留下的色邊（實測為藍色）→ 先淨化邊緣顏色
+    // 前景層邊緣常帶模型想像底色的溢色（實測為藍色）→ 反推底色並扣除
     const cleanFg = await Promise.all(resized.slice(1).map(l => defringeLayer(l)));
     // 模型偶爾多回一張「整組前景合併」的圖層（例：人物＋桌子＋招牌一起），與單獨的層重複 → 去重
     const { layers: dedupedFg, compositeIdx } = await dedupeForegroundLayers(cleanFg, W, H);
     return { background: resized[0], dedupedFg, compositeIdx, width: W, height: H };
 }
 
-// ─────────────────── 前景層邊緣淨化 ───────────────────
+// ─────────────────── 前景層邊緣淨化（去溢色） ───────────────────
+//
+// 推測模型是把物件「想像」在某個純色底（實測多為藍色）上再算透明度：
+//   看到的顏色 C = α·F（物件真正的顏色）+ (1−α)·K（底色）
+// 先從這層自己的邊緣反推出 K，再用 F = (C − (1−α)·K) / α 把底色扣掉。
+// 只扣掉混進來的底色，玻璃、煙霧、髮絲等本來就半透明的東西會保留原本的顏色。
+// 找不到一致的底色（＝沒有溢色）就整層不動。
 
-const ALPHA_EMPTY = 16;   // 官方建議：alpha < 16 視為空
+const ALPHA_EMPTY = 16;    // 官方建議：alpha < 16 視為空
 const ALPHA_SOLID = 250;
+const KEY_MIN_SAMPLES = 40;
+const KEY_MAX_SPREAD = 45;  // 各樣本反推的底色與中位數的平均差距上限（0–255）
+const KEY_MIN_EFFECT = 25;  // 底色與物件顏色差距太小 → 扣不扣都一樣，跳過
+const RING_KEY_DIST = 70;   // 外圈不透明像素與底色夠接近才視為溢色線
 
-const isBlueOutlier = (r: number, g: number, b: number) => b > r + 30 && b > g + 30;
+const colorDist = (a: ArrayLike<number>, b: ArrayLike<number>) =>
+    (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])) / 3;
 
-/**
- * 去色邊：NB3 的前景層半透明邊緣常混著底色（藍色），疊到別的背景上會出現一圈藍邊。
- *  1. alpha < 16 → 全透明
- *  2. 半透明邊緣像素：RGB 換成附近「物件內部」不透明像素的加權平均（alpha 不變）
- *  3. 貼著半透明／透明區（2px 內）的外圈不透明像素：明顯偏藍、而內部不偏藍時，同樣換成內部顏色
- */
-export async function defringeLayer(src: string): Promise<string> {
-    const img = await loadImage(src);
-    const W = img.naturalWidth, H = img.naturalHeight;
-    const { canvas, ctx } = canvasOf(W, H);
-    ctx.drawImage(img, 0, 0);
-    const id = ctx.getImageData(0, 0, W, H);
-    const d = id.data;
+const median = (arr: number[]) => {
+    if (arr.length === 0) return 0;
+    const s = [...arr].sort((x, y) => x - y);
+    return s[s.length >> 1];
+};
+
+export interface DefringeStats {
+    /** 反推出的底色；null＝沒有偵測到一致的溢色 */
+    key: [number, number, number] | null;
+    unmixed: number;
+    ringFixed: number;
+}
+
+/** 對 ImageData 就地去溢色（純函式，方便測試） */
+export function defringeImageData(d: Uint8ClampedArray, W: number, H: number): DefringeStats {
     const N = W * H;
-
+    const stats: DefringeStats = { key: null, unmixed: 0, ringFixed: 0 };
     let hasAlpha = false;
     for (let i = 0; i < N; i++) {
         const a = d[i * 4 + 3];
         if (a < 255) hasAlpha = true;
         if (a < ALPHA_EMPTY) d[i * 4 + 3] = 0;
     }
-    if (!hasAlpha) return src; // 不透明圖（例如模型沒給 alpha）不處理
+    if (!hasAlpha) return stats; // 不透明圖不處理
 
-    // 邊界旗標：0＝一般、1＝半透明邊緣、2＝貼著透明區的不透明外圈
+    // 邊界旗標：0＝一般、1＝半透明、2＝2px 內碰到非實心像素的不透明外圈
     const edge = new Uint8Array(N);
     for (let y = 0; y < H; y++) {
         for (let x = 0; x < W; x++) {
@@ -350,7 +363,6 @@ export async function defringeLayer(src: string): Promise<string> {
             const a = d[i * 4 + 3];
             if (a === 0) continue;
             if (a < ALPHA_SOLID) { edge[i] = 1; continue; }
-            // 2px 內碰到非實心像素（半透明或透明）→ 外圈；色邊常是 1–2px 的不透明藍線
             for (let k = 1; k <= 2 && !edge[i]; k++) {
                 if ((x - k >= 0 && d[(i - k) * 4 + 3] < ALPHA_SOLID) || (x + k < W && d[(i + k) * 4 + 3] < ALPHA_SOLID)
                     || (y - k >= 0 && d[(i - k * W) * 4 + 3] < ALPHA_SOLID) || (y + k < H && d[(i + k * W) * 4 + 3] < ALPHA_SOLID)) edge[i] = 2;
@@ -358,7 +370,8 @@ export async function defringeLayer(src: string): Promise<string> {
         }
     }
 
-    const sample = (x: number, y: number, R: number): [number, number, number] | null => {
+    /** 附近「物件內部」實心像素的加權平均色（估物件真正的顏色） */
+    const interior = (x: number, y: number, R: number): [number, number, number] | null => {
         let sr = 0, sg = 0, sb = 0, sw = 0;
         for (let dy = -R; dy <= R; dy++) {
             const yy = y + dy; if (yy < 0 || yy >= H) continue;
@@ -373,19 +386,68 @@ export async function defringeLayer(src: string): Promise<string> {
         return sw > 0 ? [sr / sw, sg / sw, sb / sw] : null;
     };
 
-    for (let y = 0; y < H; y++) {
-        for (let x = 0; x < W; x++) {
-            const i = y * W + x;
-            const kind = edge[i];
-            if (!kind) continue;
-            const p = i * 4;
-            if (kind === 2 && !isBlueOutlier(d[p], d[p + 1], d[p + 2])) continue;
-            const c = sample(x, y, 4) ?? sample(x, y, 8);
-            if (!c) continue;
-            if (kind === 2 && isBlueOutlier(c[0], c[1], c[2])) continue; // 物件本身就是藍色 → 不動
-            d[p] = c[0]; d[p + 1] = c[1]; d[p + 2] = c[2];
-        }
+    // 1. 反推底色 K：取「貼著實心區」的半透明像素，K_i = (C − α·F̂) / (1 − α)
+    const semi: number[] = [];
+    for (let i = 0; i < N; i++) if (edge[i] === 1) semi.push(i);
+    const stride = Math.max(1, Math.floor(semi.length / 6000));
+    const kr: number[] = [], kg: number[] = [], kb: number[] = [];
+    const effects: number[] = [];
+    for (let s = 0; s < semi.length; s += stride) {
+        const i = semi[s];
+        const a = d[i * 4 + 3] / 255;
+        if (a > 0.85) continue; // 太不透明：底色占比小，反推誤差大
+        const F = interior(i % W, (i / W) | 0, 4);
+        if (!F) continue;
+        const k = 1 - a;
+        const K = [0, 1, 2].map(c => Math.max(0, Math.min(255, (d[i * 4 + c] - a * F[c]) / k)));
+        kr.push(K[0]); kg.push(K[1]); kb.push(K[2]);
+        effects.push(colorDist(K, F));
     }
+    if (kr.length < KEY_MIN_SAMPLES) return stats;
+    const key: [number, number, number] = [median(kr), median(kg), median(kb)];
+    const spread = median(kr.map((_, n) => colorDist([kr[n], kg[n], kb[n]], key)));
+    if (spread > KEY_MAX_SPREAD || median(effects) < KEY_MIN_EFFECT) return stats; // 沒有一致的溢色
+    stats.key = key;
+
+    // 2. 半透明像素：扣掉底色 F = (C − (1−α)·K) / α
+    for (let i = 0; i < N; i++) {
+        if (edge[i] !== 1) continue;
+        const p = i * 4;
+        const a = d[p + 3] / 255;
+        const k = 1 - a;
+        const F = [0, 1, 2].map(c => (d[p + c] - k * key[c]) / a);
+        // α 很低時公式會放大雜訊：超出範圍太多代表估計不可靠 → 改用附近物件顏色
+        const overshoot = Math.max(...F.map(v => Math.max(0, v - 255, -v)));
+        const fallback = overshoot > 60 ? interior(i % W, (i / W) | 0, 6) : null;
+        const out = fallback ?? F;
+        d[p] = Math.max(0, Math.min(255, out[0]));
+        d[p + 1] = Math.max(0, Math.min(255, out[1]));
+        d[p + 2] = Math.max(0, Math.min(255, out[2]));
+        stats.unmixed++;
+    }
+
+    // 3. 外圈不透明溢色線：顏色接近底色、而內部不像底色 → 換成內部顏色
+    for (let i = 0; i < N; i++) {
+        if (edge[i] !== 2) continue;
+        const p = i * 4;
+        if (colorDist([d[p], d[p + 1], d[p + 2]], key) > RING_KEY_DIST) continue;
+        const F = interior(i % W, (i / W) | 0, 4) ?? interior(i % W, (i / W) | 0, 8);
+        if (!F || colorDist(F, key) <= RING_KEY_DIST) continue; // 物件本身就是這個顏色 → 不動
+        d[p] = F[0]; d[p + 1] = F[1]; d[p + 2] = F[2];
+        stats.ringFixed++;
+    }
+    return stats;
+}
+
+/** 對一張前景層去溢色（見 defringeImageData） */
+export async function defringeLayer(src: string): Promise<string> {
+    const img = await loadImage(src);
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const { canvas, ctx } = canvasOf(W, H);
+    ctx.drawImage(img, 0, 0);
+    const id = ctx.getImageData(0, 0, W, H);
+    const st = defringeImageData(id.data, W, H);
+    if (st.key) console.info(`[NB3 拆層] 偵測到邊緣溢色 rgb(${st.key.map(Math.round).join(',')})，已修正 ${st.unmixed} 個半透明像素、${st.ringFixed} 個外圈像素`);
     ctx.putImageData(id, 0, 0);
     return canvas.toDataURL('image/png');
 }
