@@ -3,7 +3,7 @@ import { analyzeImagePrompt } from '../utils/ImageAnalysisService';
 import { downloadImageAsBase64 } from '../utils/atlasImage';
 import { cacheImage } from '../utils/imageCache';
 import { birefnetRemoveBg } from '../utils/geminiLayer';
-import { DEFAULT_MAGIC_LAYER_OPTIONS, gptLayerSegment, magicLayerNeedsBackground, type MagicLayerModel, type MagicLayerOptions } from '../utils/gptLayerSplit';
+import { DEFAULT_MAGIC_LAYER_OPTIONS, gptLayerSegment, magicLayerNeedsBackground, type MagicLayerModel, type MagicLayerOptions, type MagicLayerPlanItem } from '../utils/gptLayerSplit';
 import type { LayerResult } from '../utils/falImage';
 import { nb3SplitToLayerResults, NB3_MIN_FOREGROUND, NB3_MAX_FOREGROUND } from '../ai/pipelines/nanoBanana3';
 import { GEMINI_IMAGE_MODEL } from '../ai/geminiImageModels';
@@ -16,6 +16,19 @@ type ElementSetter = (
   updater: CanvasElement[] | ((prev: CanvasElement[]) => CanvasElement[]),
   options?: { addToHistory?: boolean }
 ) => void;
+
+/**
+ * 交給 Nano Banana 3 拆層的每層描述：名稱＋成員＋所在範圍（規劃 bbox 為 0–1 比例）。
+ * 只給名稱的話 NB3 不知道每層該包含什麼，容易多回一張「整組合併」的層。
+ */
+const nb3LayerLabel = (item: MagicLayerPlanItem): string => {
+  const name = item.labelEn || item.label;
+  const members = (item.members?.map(m => m.labelEn || m.label) ?? item.memberLabels ?? []).filter(m => m && m !== name);
+  const pct = (v: number) => Math.round(v * 100);
+  const b = item.bbox;
+  const region = b ? `, located around x ${pct(b.x)}–${pct(b.x + b.w)}%, y ${pct(b.y)}–${pct(b.y + b.h)}%` : '';
+  return `"${name}"${members.length ? ` (contains only: ${members.join(', ')})` : ''}${region}`;
+};
 
 /** 魔法分層圖層在畫布上的尺寸與落點（相對原圖）。首次放置與單層重做共用，確保兩邊算法一致。 */
 const computeMagicLayerBox = (layer: LayerResult, srcW: number, srcH: number, preservePosition: boolean) => {
@@ -43,6 +56,37 @@ const computeMagicLayerBox = (layer: LayerResult, srcW: number, srcH: number, pr
       centerRY: (unionTop + unionBottom) / 2,
   };
 };
+
+/**
+ * 用 Nano Banana 3 重做單一圖層。NB3 一次至少要拆前景 2 層：
+ *  - 前景層：拆成「目標物件」＋「其他所有前景」，只取目標
+ *  - 背景層：照原規劃再拆一次（數量不在 2–5 時改成兩大組），只取補好的背景
+ */
+async function redoLayerWithNb3(
+  src: string,
+  apiKey: string,
+  items: MagicLayerPlanItem[],
+  isBackground: boolean,
+): Promise<LayerResult> {
+  const engine = { apiKey, model: GEMINI_IMAGE_MODEL.nb3 };
+  if (isBackground) {
+    const labels = items.length >= NB3_MIN_FOREGROUND && items.length <= NB3_MAX_FOREGROUND
+      ? items.map(nb3LayerLabel)
+      : ['"the main foreground subjects"', '"all other foreground elements and text"'];
+    const res = await nb3SplitToLayerResults(src, engine, { labels, includeBackground: true });
+    const bg = res.find(l => l.isBackground);
+    if (!bg) throw new Error('Nano Banana 3 未回傳背景');
+    return bg;
+  }
+  const target = items[0];
+  const res = await nb3SplitToLayerResults(src, engine, {
+    labels: [nb3LayerLabel(target), '"every other foreground element in the image (people, objects, text, decorations) except the first layer"'],
+    includeBackground: false,
+  });
+  const hit = res.find(l => l.planIndex === 0);
+  if (!hit) throw new Error(`Nano Banana 3 未拆出「${target.label}」`);
+  return hit;
+}
 
 export const useAppAiActions = ({
   elements,
@@ -236,7 +280,9 @@ export const useAppAiActions = ({
           if (selectedModel === 'nano-banana-3') {
               // 一次拆好 → 依規劃順序逐層回報，放置／標記沿用原本流程
               const nb3 = await nb3SplitToLayerResults(el.src, { apiKey: effectiveApiKey, model: GEMINI_IMAGE_MODEL.nb3 }, {
-                  labels: plan.layers.map(item => item.labelEn || item.label),
+                  // 只給名稱的話 NB3 不知道每層該包含什麼，容易多回一張「整組合併」的層 →
+                  // 一併告知成員與所在範圍（規劃的 bbox 是 0–1 比例）
+                  labels: plan.layers.map(nb3LayerLabel),
                   includeBackground: options.includeBackground,
                   extraHint: options.customInstruction?.trim() || undefined,
               });
@@ -289,8 +335,9 @@ export const useAppAiActions = ({
       if (!layerEl || !info || info.items.length === 0) return;
       const source = elements.find(e => e.id === info.sourceId && e.type === 'image') as ImageElement | undefined;
       if (!source) { showToast('⚠️ 找不到分層前的原圖（可能已刪除），無法重做此圖層'); return; }
-      // Nano Banana 3 是整張一次拆，單層重做改走 Gemini 逐物件分離（結果同樣對位）
-      const model = (info.model === 'nano-banana-3' ? 'gemini' : info.model) as Exclude<MagicLayerModel, 'nano-banana-3'>;
+      // Nano Banana 3 拆的層重做時也用 NB3（邊緣與質感跟同批一致）；失敗才退回 Gemini 逐物件分離（結果同樣對位）
+      const isNb3 = info.model === 'nano-banana-3';
+      const model = (isNb3 ? 'gemini' : info.model) as Exclude<MagicLayerModel, 'nano-banana-3'>;
       if (model !== 'gemini' && !atlasApiKey) { showToast('⚠️ 此分層模型需要 Atlas Cloud Key'); setShowKeyModal(true); return; }
       if (!effectiveApiKey) { showToast('⚠️ 重做圖層需要 Gemini API Key'); setShowKeyModal(true); return; }
 
@@ -301,7 +348,16 @@ export const useAppAiActions = ({
       showToast(`↻ 重做圖層「${label}」...`);
       pauseAutoSave();
       try {
-          const layers = await gptLayerSegment(
+          let nb3Result: LayerResult | undefined;
+          if (isNb3) {
+              try {
+                  nb3Result = await redoLayerWithNb3(source.src, effectiveApiKey, info.items, !!info.isBackground);
+              } catch (err) {
+                  console.warn('[魔法分層] NB3 單層重做失敗，改用 Nano Banana 2.1', err);
+                  showToast('⚠️ Nano Banana 3 重做失敗，改用 Nano Banana 2.1 重做此圖層');
+              }
+          }
+          const layers = nb3Result ? [nb3Result] : await gptLayerSegment(
               source.src,
               effectiveApiKey,
               model === 'gemini' ? undefined : atlasApiKey || undefined,

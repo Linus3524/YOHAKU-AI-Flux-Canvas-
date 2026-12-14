@@ -264,6 +264,18 @@ export async function nb3DecomposeLayers(
     engine: { apiKey: string; model?: string },
     opts: { layerCount?: number; hint?: string; includeBackground?: boolean } = {},
 ): Promise<Nb3LayerResult> {
+    const raw = await decomposeRaw(src, engine, opts);
+    const fg = raw.dedupedFg.filter((l): l is string => l !== null);
+    const result = opts.includeBackground === false ? fg : [raw.background, ...fg];
+    return { layers: result, width: raw.width, height: raw.height };
+}
+
+/** 拆層原始結果：背景＋去重後的前景（被移除的層以 null 佔位，保留與模型輸出的位置對應） */
+async function decomposeRaw(
+    src: string,
+    engine: { apiKey: string; model?: string },
+    opts: { layerCount?: number; hint?: string },
+): Promise<{ background: string; dedupedFg: Array<string | null>; compositeIdx: Set<number>; width: number; height: number }> {
     const img = await loadImage(src);
     const W = img.naturalWidth, H = img.naturalHeight;
     const n = Math.min(6, Math.max(3, Math.round(opts.layerCount ?? 4)));
@@ -271,6 +283,7 @@ export async function nb3DecomposeLayers(
         `Decompose this image into ${n} separate full-canvas registered layers, keeping every element at its EXACT original pixel coordinates, scale and rotation.`,
         'Layer 0 is the background with the removed subjects naturally inpainted; layers 1+ are the main subjects/elements on fully transparent backgrounds (RGBA), ordered back to front.',
         'Do not redraw, restyle, recolor or move anything; the layers stacked together must reproduce the original image.',
+        'Each element must appear in exactly ONE layer. Never output a combined, merged or group layer that repeats elements already given their own layer.',
         opts.hint ? `Separation guidance: ${opts.hint}` : '',
     ].filter(Boolean).join(' ');
 
@@ -291,8 +304,88 @@ export async function nb3DecomposeLayers(
         c.ctx.drawImage(li, 0, 0, W, H);
         return c.canvas.toDataURL('image/png');
     }));
-    const result = opts.includeBackground === false ? resized.slice(1) : resized;
-    return { layers: result, width: W, height: H };
+    // 模型偶爾多回一張「整組前景合併」的圖層（例：人物＋桌子＋招牌一起），與單獨的層重複 → 去重
+    const { layers: dedupedFg, compositeIdx } = await dedupeForegroundLayers(resized.slice(1), W, H);
+    return { background: resized[0], dedupedFg, compositeIdx, width: W, height: H };
+}
+
+// ─────────────────── 前景層去重（合併層／重複層） ───────────────────
+
+const DEDUPE_GRID = 256;
+const COVER_RATIO = 0.8;      // A 蓋住 B 的 80% 以上視為「包含」
+const DUP_IOU = 0.85;         // 兩層幾乎一樣
+const MIN_REMAIN_RATIO = 0.12; // 合併層扣掉重複後剩不到 12% → 整層丟掉
+
+/** 低解析 alpha 遮罩（判斷重疊用） */
+async function lowResAlpha(src: string, W: number, H: number) {
+    const s = Math.min(1, DEDUPE_GRID / Math.max(W, H));
+    const w = Math.max(1, Math.round(W * s)), h = Math.max(1, Math.round(H * s));
+    const { ctx } = canvasOf(w, h);
+    ctx.drawImage(await loadImage(src), 0, 0, w, h);
+    const d = ctx.getImageData(0, 0, w, h).data;
+    const m = new Uint8Array(w * h);
+    let area = 0;
+    for (let i = 0; i < m.length; i++) if (d[i * 4 + 3] > 32) { m[i] = 1; area++; }
+    return { m, area };
+}
+
+/**
+ * 去掉重複的前景層：
+ *  - 幾乎一樣的兩層（IoU ≥ 85%）只留前面那層
+ *  - 一層同時「包含」兩層以上其他層 → 視為合併層：扣掉其他層已有的像素，只留它獨有的部分；
+ *    剩太少就整層丟掉
+ * 被移除的層回傳 null（保留位置），由呼叫端決定如何對應規劃標籤。
+ */
+export async function dedupeForegroundLayers(
+    layers: string[], W: number, H: number,
+): Promise<{ layers: Array<string | null>; compositeIdx: Set<number> }> {
+    if (layers.length < 2) return { layers, compositeIdx: new Set() };
+    const masks = await Promise.all(layers.map(l => lowResAlpha(l, W, H)));
+    const inter = (a: Uint8Array, b: Uint8Array) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] && b[i]) n++; return n; };
+
+    const drop = new Set<number>();
+    const composites = new Map<number, number[]>(); // 合併層 → 被它包含的層
+    for (let i = 0; i < layers.length; i++) {
+        const A = masks[i];
+        if (A.area === 0) continue;
+        const covered: number[] = [];
+        for (let j = 0; j < layers.length; j++) {
+            if (j === i || drop.has(j)) continue;
+            const B = masks[j];
+            if (B.area === 0) continue;
+            const ab = inter(A.m, B.m);
+            const iou = ab / (A.area + B.area - ab);
+            if (iou >= DUP_IOU) { if (j < i) { drop.add(i); break; } continue; }
+            if (ab / B.area >= COVER_RATIO && A.area > B.area * 1.2) covered.push(j);
+        }
+        if (!drop.has(i) && covered.length >= 2) composites.set(i, covered);
+    }
+
+    const out = [...layers];
+    for (const [i, covered] of composites) {
+        const others = covered.filter(j => !drop.has(j) && !composites.has(j));
+        if (others.length < 2) continue;
+        // 全解析度扣除：其他層的 alpha 稍微外擴後挖掉，避免留下描邊殘影
+        const cut = canvasOf(W, H);
+        cut.ctx.filter = 'blur(2px)';
+        for (const j of others) cut.ctx.drawImage(await loadImage(layers[j]), 0, 0, W, H);
+        cut.ctx.filter = 'none';
+        const cd = cut.ctx.getImageData(0, 0, W, H);
+        for (let k = 3; k < cd.data.length; k += 4) cd.data[k] = cd.data[k] > 10 ? 255 : 0;
+        cut.ctx.putImageData(cd, 0, 0);
+
+        const res = canvasOf(W, H);
+        res.ctx.drawImage(await loadImage(layers[i]), 0, 0, W, H);
+        res.ctx.globalCompositeOperation = 'destination-out';
+        res.ctx.drawImage(cut.canvas, 0, 0);
+        const remainSrc = res.canvas.toDataURL('image/png');
+        const remain = await lowResAlpha(remainSrc, W, H);
+        if (remain.area < masks[i].area * MIN_REMAIN_RATIO) drop.add(i);
+        else out[i] = remainSrc;
+        console.info(`[NB3 拆層] 第 ${i + 1} 層是合併層（包含 ${others.length} 個其他層），${drop.has(i) ? '已移除' : '只保留獨有部分'}`);
+    }
+    const compositeIdx = new Set([...composites.keys()].filter(i => !drop.has(i)));
+    return { layers: out.map((l, i) => (drop.has(i) ? null : l)), compositeIdx };
 }
 
 // ─────────────────── 轉成魔法分層的圖層格式 ───────────────────
@@ -338,26 +431,34 @@ export async function nb3SplitToLayerResults(
     const n = opts.labels.length;
     const hint = [
         `Return exactly ${n} foreground layers after the background layer, one per element, in exactly this order:`,
-        opts.labels.map((l, i) => `(${i + 1}) ${l}`).join(', ') + '.',
+        opts.labels.map((l, i) => `(${i + 1}) ${l}`).join('; ') + '.',
+        'Anything not listed belongs to the background layer. Do not add extra layers.',
         opts.extraHint || '',
     ].filter(Boolean).join(' ');
-    const { layers, width: W, height: H } = await nb3DecomposeLayers(src, engine, {
-        layerCount: n + 1,
-        hint,
-        includeBackground: true,
-    });
+    const raw = await decomposeRaw(src, engine, { layerCount: n + 1, hint });
+    const W = raw.width, H = raw.height;
+    // 對應規劃標籤：移除重複層後剩下的數量 ≥ 標籤數 → 多出來的是合併層，依剩下的順序對應；
+    // 否則保留原位置（被移除的位置當成該物件失敗），避免後面的層全部錯位
+    let keptIdx = raw.dedupedFg.map((l, i) => (l ? i : -1)).filter(i => i >= 0);
+    // 層數比標籤多：多出來的通常是合併層 → 先丟掉扣除後保留的合併層
+    for (const ci of raw.compositeIdx) if (keptIdx.length > n) keptIdx = keptIdx.filter(i => i !== ci);
+    const kept = keptIdx.map(i => raw.dedupedFg[i] as string);
+    const fgSlots: Array<string | null> = kept.length >= n ? kept : raw.dedupedFg;
+    const layers = [raw.background, ...fgSlots];
 
     const results: Array<import('../../utils/falImage').LayerResult & { planIndex?: number }> = [];
-    if (opts.includeBackground && layers[0]) {
+    if (opts.includeBackground && raw.background) {
         results.push({
-            base64: layers[0], isBackground: true,
+            base64: raw.background, isBackground: true,
             cropRatioX: 0, cropRatioY: 0, cropRatioW: 1, cropRatioH: 1,
             pixelWidth: W, pixelHeight: H, name: '背景',
         });
     }
     const fg = layers.slice(1);
     for (let i = 0; i < fg.length && i < n; i++) {
-        const t = await trimToContent(fg[i], W, H);
+        const layer = fg[i];
+        if (!layer) continue; // 重複層已移除：交由呼叫端標成失敗
+        const t = await trimToContent(layer, W, H);
         if (!t) continue; // 空層：交由呼叫端標成失敗
         const bbox = { x: t.x / W, y: t.y / H, w: t.w / W, h: t.h / H };
         results.push({
