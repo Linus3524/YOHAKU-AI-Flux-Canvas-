@@ -1,4 +1,5 @@
 import { useCallback, useEffect, type MutableRefObject } from 'react';
+import { TRANSPARENT_PLACEHOLDER_SRC } from '../utils/imageFormat';
 import { analyzeImagePrompt } from '../utils/ImageAnalysisService';
 import { downloadImageAsBase64 } from '../utils/atlasImage';
 import { cacheImage } from '../utils/imageCache';
@@ -205,7 +206,7 @@ export const useAppAiActions = ({
       zIndexCounter.current = batchBaseZ + taskIds.length;
       const layerAreaLeft = options.autoArrange ? el.position.x + el.width / 2 + 30 : el.position.x - el.width / 2;
       const layerAreaTop = el.position.y - el.height / 2;
-      const transparentPixel = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+      const transparentPixel = TRANSPARENT_PLACEHOLDER_SRC;
       const placeholders: ImageElement[] = taskIds.map((taskId, index) => ({
           ...el,
           id: placeholderIds.get(taskId)!,

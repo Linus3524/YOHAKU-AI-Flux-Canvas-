@@ -283,6 +283,7 @@ async function decomposeRaw(
         `Decompose this image into ${n} separate full-canvas registered layers, keeping every element at its EXACT original pixel coordinates, scale and rotation.`,
         'Layer 0 is the background with the removed subjects naturally inpainted; layers 1+ are the main subjects/elements on fully transparent backgrounds (RGBA), ordered back to front.',
         'Do not redraw, restyle, recolor or move anything; the layers stacked together must reproduce the original image.',
+        'Edge pixels of each foreground layer must keep the element\'s own colors (no colored matte, halo or fringe).',
         'Each element must appear in exactly ONE layer. Never output a combined, merged or group layer that repeats elements already given their own layer.',
         opts.hint ? `Separation guidance: ${opts.hint}` : '',
     ].filter(Boolean).join(' ');
@@ -304,9 +305,89 @@ async function decomposeRaw(
         c.ctx.drawImage(li, 0, 0, W, H);
         return c.canvas.toDataURL('image/png');
     }));
+    // 前景層邊緣常帶模型留下的色邊（實測為藍色）→ 先淨化邊緣顏色
+    const cleanFg = await Promise.all(resized.slice(1).map(l => defringeLayer(l)));
     // 模型偶爾多回一張「整組前景合併」的圖層（例：人物＋桌子＋招牌一起），與單獨的層重複 → 去重
-    const { layers: dedupedFg, compositeIdx } = await dedupeForegroundLayers(resized.slice(1), W, H);
+    const { layers: dedupedFg, compositeIdx } = await dedupeForegroundLayers(cleanFg, W, H);
     return { background: resized[0], dedupedFg, compositeIdx, width: W, height: H };
+}
+
+// ─────────────────── 前景層邊緣淨化 ───────────────────
+
+const ALPHA_EMPTY = 16;   // 官方建議：alpha < 16 視為空
+const ALPHA_SOLID = 250;
+
+const isBlueOutlier = (r: number, g: number, b: number) => b > r + 30 && b > g + 30;
+
+/**
+ * 去色邊：NB3 的前景層半透明邊緣常混著底色（藍色），疊到別的背景上會出現一圈藍邊。
+ *  1. alpha < 16 → 全透明
+ *  2. 半透明邊緣像素：RGB 換成附近「物件內部」不透明像素的加權平均（alpha 不變）
+ *  3. 貼著半透明／透明區（2px 內）的外圈不透明像素：明顯偏藍、而內部不偏藍時，同樣換成內部顏色
+ */
+export async function defringeLayer(src: string): Promise<string> {
+    const img = await loadImage(src);
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const { canvas, ctx } = canvasOf(W, H);
+    ctx.drawImage(img, 0, 0);
+    const id = ctx.getImageData(0, 0, W, H);
+    const d = id.data;
+    const N = W * H;
+
+    let hasAlpha = false;
+    for (let i = 0; i < N; i++) {
+        const a = d[i * 4 + 3];
+        if (a < 255) hasAlpha = true;
+        if (a < ALPHA_EMPTY) d[i * 4 + 3] = 0;
+    }
+    if (!hasAlpha) return src; // 不透明圖（例如模型沒給 alpha）不處理
+
+    // 邊界旗標：0＝一般、1＝半透明邊緣、2＝貼著透明區的不透明外圈
+    const edge = new Uint8Array(N);
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const i = y * W + x;
+            const a = d[i * 4 + 3];
+            if (a === 0) continue;
+            if (a < ALPHA_SOLID) { edge[i] = 1; continue; }
+            // 2px 內碰到非實心像素（半透明或透明）→ 外圈；色邊常是 1–2px 的不透明藍線
+            for (let k = 1; k <= 2 && !edge[i]; k++) {
+                if ((x - k >= 0 && d[(i - k) * 4 + 3] < ALPHA_SOLID) || (x + k < W && d[(i + k) * 4 + 3] < ALPHA_SOLID)
+                    || (y - k >= 0 && d[(i - k * W) * 4 + 3] < ALPHA_SOLID) || (y + k < H && d[(i + k * W) * 4 + 3] < ALPHA_SOLID)) edge[i] = 2;
+            }
+        }
+    }
+
+    const sample = (x: number, y: number, R: number): [number, number, number] | null => {
+        let sr = 0, sg = 0, sb = 0, sw = 0;
+        for (let dy = -R; dy <= R; dy++) {
+            const yy = y + dy; if (yy < 0 || yy >= H) continue;
+            for (let dx = -R; dx <= R; dx++) {
+                const xx = x + dx; if (xx < 0 || xx >= W) continue;
+                const j = yy * W + xx;
+                if (edge[j] !== 0 || d[j * 4 + 3] < ALPHA_SOLID) continue;
+                const w = 1 / (dx * dx + dy * dy || 1);
+                sr += d[j * 4] * w; sg += d[j * 4 + 1] * w; sb += d[j * 4 + 2] * w; sw += w;
+            }
+        }
+        return sw > 0 ? [sr / sw, sg / sw, sb / sw] : null;
+    };
+
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const i = y * W + x;
+            const kind = edge[i];
+            if (!kind) continue;
+            const p = i * 4;
+            if (kind === 2 && !isBlueOutlier(d[p], d[p + 1], d[p + 2])) continue;
+            const c = sample(x, y, 4) ?? sample(x, y, 8);
+            if (!c) continue;
+            if (kind === 2 && isBlueOutlier(c[0], c[1], c[2])) continue; // 物件本身就是藍色 → 不動
+            d[p] = c[0]; d[p + 1] = c[1]; d[p + 2] = c[2];
+        }
+    }
+    ctx.putImageData(id, 0, 0);
+    return canvas.toDataURL('image/png');
 }
 
 // ─────────────────── 前景層去重（合併層／重複層） ───────────────────

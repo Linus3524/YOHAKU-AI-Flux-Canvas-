@@ -10,8 +10,13 @@
 
 export type SpecialImageFormat = 'gif' | 'svg';
 
+/** AI 處理中的佔位圖（1×1 透明 PNG）。用 PNG 而非 GIF，避免畫布把它標成「GIF 動圖」。 */
+export const TRANSPARENT_PLACEHOLDER_SRC = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+/** 舊版佔位圖（1×1 透明 GIF），舊存檔可能還留著 */
+const LEGACY_GIF_PLACEHOLDER = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+
 export function specialImageFormat(src: string | undefined): SpecialImageFormat | null {
-    if (!src) return null;
+    if (!src || src === LEGACY_GIF_PLACEHOLDER) return null;
     if (/^data:image\/gif/i.test(src)) return 'gif';
     if (/^data:image\/svg\+xml/i.test(src)) return 'svg';
     return null;

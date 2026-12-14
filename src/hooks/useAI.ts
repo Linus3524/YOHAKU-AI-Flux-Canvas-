@@ -1,5 +1,6 @@
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
+import { TRANSPARENT_PLACEHOLDER_SRC } from '../utils/imageFormat';
 import { GoogleGenAI, Modality, GenerateContentResponse } from "@google/genai";
 import type { CanvasElement, ImageElement, NoteElement, TextElement, FrameElement, ShapeElement, DrawingElement, OutpaintingState } from '../types';
 import {
@@ -1538,7 +1539,7 @@ CONSTRAINTS:
         const rowHeight = 220;
         const gap = 24;
         const batchId = Date.now();
-        const transparentPixel = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+        const transparentPixel = TRANSPARENT_PLACEHOLDER_SRC;
         let cursorX = imgEl.position.x + imgEl.width / 2 + 60;
         const baseTop = imgEl.position.y - imgEl.height / 2;
         const placeholders: ImageElement[] = specs.map((spec, index) => {
