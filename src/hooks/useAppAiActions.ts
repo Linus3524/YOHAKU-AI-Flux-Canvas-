@@ -24,11 +24,12 @@ type ElementSetter = (
  */
 const nb3LayerLabel = (item: MagicLayerPlanItem): string => {
   const name = item.labelEn || item.label;
-  const members = (item.members?.map(m => m.labelEn || m.label) ?? item.memberLabels ?? []).filter(m => m && m !== name);
+  // 成員要完整列出（含與層名同名的那個），否則「人物（只包含：咖啡杯）」會讓模型只拆杯子
+  const members = (item.members?.map(m => m.labelEn || m.label) ?? item.memberLabels ?? []).filter(Boolean);
   const pct = (v: number) => Math.round(v * 100);
   const b = item.bbox;
   const region = b ? `, located around x ${pct(b.x)}–${pct(b.x + b.w)}%, y ${pct(b.y)}–${pct(b.y + b.h)}%` : '';
-  return `"${name}"${members.length ? ` (contains only: ${members.join(', ')})` : ''}${region}`;
+  return `"${name}"${members.length > 1 ? ` (contains only: ${members.join(', ')})` : ''}${region}`;
 };
 
 /** 魔法分層圖層在畫布上的尺寸與落點（相對原圖）。首次放置與單層重做共用，確保兩邊算法一致。 */

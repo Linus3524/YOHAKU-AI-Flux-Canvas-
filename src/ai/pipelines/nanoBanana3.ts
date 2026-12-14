@@ -677,8 +677,12 @@ export async function registerLayerToSource(t: Trimmed, srcImg: HTMLImageElement
     return placed ?? t;
 }
 
-/** 分批時每批的「其他所有前景」層：讓每次的背景都把全部物件拿掉，本身最後丟掉 */
-const NB3_CATCH_ALL = '"every other foreground element in the image (people, objects, text, decorations) that is not listed above" — a throwaway layer so the background contains no foreground at all';
+/**
+ * 分批時每批的「其他規劃物件」層：只包含「其他批次」要拆的物件，讓每批的背景都把全部規劃物件拿掉，
+ * 本身最後丟掉。不能寫成「其他所有前景」，否則沒規劃成圖層的東西（例如桌子）也會被從背景移除。
+ */
+const nb3OthersLabel = (others: string[]) =>
+    `"other planned elements (throwaway layer): ${others.join('; ')}" — contains ONLY these listed elements; everything else not listed anywhere stays in the background`;
 /** 分批時每批最多列出幾個物件（再加一層「其他所有前景」＝ 5 層前景上限） */
 const NB3_BATCH_ITEMS = NB3_MAX_FOREGROUND - 1;
 
@@ -722,7 +726,7 @@ async function splitOnce(
  *
  * NB3 一次只能拆前景 2–5 層：
  *  - 2–5 個物件：一次請求
- *  - 其他數量：分批，每批最多 4 個物件＋一層「其他所有前景」（讓每批的背景都是乾淨的），
+ *  - 其他數量：分批，每批最多 4 個物件＋一層「其他批次的物件」（讓每批的背景都是乾淨的），
  *    各批同時送出，背景取第一批
  *
  * @param labels 規劃階段確認的物件描述，依序要求模型輸出；回傳的前景層以 planIndex 對應
@@ -735,7 +739,10 @@ export async function nb3SplitToLayerResults(
 ): Promise<Nb3Layer[]> {
     const total = opts.labels.length;
     const batches: Array<{ start: number; labels: string[]; catchAll: boolean }> = [];
-    if (nb3RequestCount(total) === 1) {
+    if (total === 1) {
+        // NB3 至少要 2 層前景：補一層可以是空的「剩餘小細節」層（最後丟掉）
+        batches.push({ start: 0, labels: opts.labels, catchAll: true });
+    } else if (nb3RequestCount(total) === 1) {
         batches.push({ start: 0, labels: opts.labels, catchAll: false });
     } else {
         for (let start = 0; start < total; start += NB3_BATCH_ITEMS) {
@@ -744,8 +751,11 @@ export async function nb3SplitToLayerResults(
     }
     if (batches.length > 1) console.info(`[NB3 拆層] ${total} 個物件分 ${batches.length} 次請求`);
 
-    const outs = await Promise.all(batches.map(b =>
-        splitOnce(src, engine, b.catchAll ? [...b.labels, NB3_CATCH_ALL] : b.labels, opts.extraHint)));
+    const outs = await Promise.all(batches.map(b => {
+        const others = opts.labels.filter((_, i) => i < b.start || i >= b.start + b.labels.length);
+        const filler = others.length ? nb3OthersLabel(others) : '"any tiny leftover detail (throwaway layer, may be empty); do not move anything else out of the background"';
+        return splitOnce(src, engine, b.catchAll ? [...b.labels, filler] : b.labels, opts.extraHint);
+    }));
     const { W, H } = outs[0];
     const srcImg = await loadImage(src);
 
@@ -760,7 +770,7 @@ export async function nb3SplitToLayerResults(
     for (let bi = 0; bi < batches.length; bi++) {
         const b = batches[bi];
         const fg = outs[bi].fg;
-        for (let i = 0; i < b.labels.length; i++) { // 「其他所有前景」在最後，不會被取到
+        for (let i = 0; i < b.labels.length; i++) { // 「其他批次的物件」在最後，不會被取到
             const layer = fg[i];
             if (!layer) continue; // 重複層已移除：交由呼叫端標成失敗
             const trimmed = await trimToContent(layer, W, H);
