@@ -8,6 +8,7 @@ import { ArticleIllustratorSkillConfig, ILLUSTRATOR_DEFAULT_CONFIG, ILLUSTRATOR_
 import { ComicSkillConfig, COMIC_DEFAULT_CONFIG, COMIC_OPTION_GROUPS, buildComicPrompt } from './comic';
 import { SlideDeckSkillConfig, SLIDE_DEFAULT_CONFIG, SLIDE_OPTION_GROUPS, buildSlideDeckPrompt } from './slideDeck';
 import { UiWebpageSkillConfig, UI_WEBPAGE_DEFAULT_CONFIG, UI_WEBPAGE_OPTION_GROUPS, buildUiWebpagePrompt } from './uiWebpage';
+import { TYPOGRAPHY_DEFAULT_CONFIG, compileTypographyPrompt, type TypographyConfig } from './typography/compiler';
 import { IconSkillConfig, ICON_DEFAULT_CONFIG, ICON_OPTION_GROUPS, buildIconPrompt } from './icon';
 import { STYLE_PRESETS } from '../utils/helpers';
 import { VISUAL_STYLE_TEMPLATES } from './styles';
@@ -25,6 +26,7 @@ export const SKILL_STYLE_KEYS: Record<SkillType, string> = {
   comic: 'art',
   slide: 'preset',
   uiWebpage: 'brand',
+  typography: '',
 };
 
 // 第二層獨立疊加：視覺風格（氛圍/質感/色彩情緒），與品牌規格書分開注入
@@ -47,7 +49,8 @@ export type SkillType =
   | 'illustrator'
   | 'comic'
   | 'slide'
-  | 'uiWebpage';
+  | 'uiWebpage'
+  | 'typography';
 
 export interface SkillMetadata {
   id: SkillType;
@@ -139,6 +142,14 @@ export const SKILL_LIST: SkillMetadata[] = [
     defaultConfig: UI_WEBPAGE_DEFAULT_CONFIG,
     optionGroups: UI_WEBPAGE_OPTION_GROUPS,
   },
+  {
+    id: 'typography',
+    name: 'Typography',
+    name_zh: '標準字設計',
+    desc: '中日英原創標準字／藝術字：審美 DNA 風格卡、提案板、透明背景直接進畫布',
+    defaultConfig: TYPOGRAPHY_DEFAULT_CONFIG,
+    optionGroups: [], // 介面由 DesignMasterPanel 的專用區塊負責
+  },
 ];
 
 export function buildSkillPrompt(type: SkillType, content: string, config: any, referenceImages?: (string | null)[]): string {
@@ -174,6 +185,9 @@ export function buildSkillPrompt(type: SkillType, content: string, config: any, 
     case 'uiWebpage':
       basePrompt = buildUiWebpagePrompt(content, config as UiWebpageSkillConfig);
       break;
+    case 'typography':
+      // 標準字自帶語言鎖與背景規則，不接通用的風格／語言尾段。面板會依實際模型重新編譯。
+      return compileTypographyPrompt(config as TypographyConfig, config?.model || 'gemini', !!config?.nativeTransparency);
     default:
       throw new Error(`Unsupported skill type: ${type}`);
   }

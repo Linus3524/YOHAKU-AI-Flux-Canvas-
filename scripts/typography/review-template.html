@@ -1,0 +1,69 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><title>標準字審美校正</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 -apple-system,"PingFang TC",sans-serif;background:#f6f7f9;color:#1e293b}
+header{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid #e2e8f0;padding:12px 16px}
+h1{font-size:16px;margin:0 0 4px}.sub{color:#64748b;font-size:12px}
+.bar{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
+.chip{border:1px solid #cbd5e1;background:#fff;border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer}
+.chip.on{background:#1e293b;color:#fff;border-color:#1e293b}
+.src .chip.on{background:#AF52DE;border-color:#AF52DE}
+input[type=search]{border:1px solid #cbd5e1;border-radius:8px;padding:4px 10px;font-size:12px;width:200px}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 12px;margin-top:8px;font-size:12px}
+.bar2{height:6px;background:#e2e8f0;border-radius:3px;overflow:hidden}.bar2 i{display:block;height:100%;background:#AF52DE}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;padding:16px}
+.card{background:#fff;border:2px solid #e2e8f0;border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.card.yes{border-color:#16a34a}.card.no{opacity:.35}
+.thumb{aspect-ratio:1;background:#0f172a center/contain no-repeat}
+.meta{padding:8px 10px;display:flex;flex-direction:column;gap:5px;flex:1}
+.cat{font-size:11px;color:#7e22ce;font-weight:600}.txt{font-weight:700}
+.tags{display:flex;flex-wrap:wrap;gap:3px}.tag{font-size:10px;background:#f1f5f9;border-radius:4px;padding:1px 5px;color:#475569}
+details{font-size:11px;color:#475569}summary{cursor:pointer;color:#64748b}
+.btns{display:flex;gap:6px;margin-top:auto}.btns button{flex:1;border:1px solid #e2e8f0;background:#fff;border-radius:8px;padding:5px;cursor:pointer;font-size:12px}
+.card.yes .y{background:#16a34a;color:#fff;border-color:#16a34a}.card.no .x{background:#64748b;color:#fff}
+#out{width:100%;height:60px;font-size:11px;margin-top:6px;display:none}
+.act{border:0;background:#AF52DE;color:#fff;border-radius:8px;padding:5px 12px;cursor:pointer;font-size:12px}
+.more{display:block;margin:0 auto 24px;padding:8px 20px}
+</style></head><body>
+<header>
+<h1>標準字審美校正（我讚過的 73＋素材集市 218）</h1>
+<div class="sub">每張點「是我的菜 ✓」或「不是 ✕」。統計只算你勾 ✓ 的作品。勾 ✓ 的會變成余白「標準字設計」風格庫裡的 ♥ 精選（同一台電腦、同一個瀏覽器自動同步）。</div>
+<div class="bar src" id="srcs"></div>
+<div class="bar" id="cats"></div>
+<div class="bar"><input type="search" id="q" placeholder="搜尋：圓潤、書法、星…"><span class="sub" id="count"></span>
+<button class="act" id="exp">匯出我的選擇</button><button class="chip" id="reset">全部清除</button></div>
+<div class="stats" id="stats"></div>
+<textarea id="out" readonly></textarea>
+</header>
+<div class="grid" id="grid"></div><button class="chip more" id="more">顯示更多</button>
+<script>
+const D=__DATA__;const KEY='yohaku-typo-picks-v1',LEGACY='yohaku-dna-picks-v1';
+let picks=JSON.parse(localStorage.getItem(KEY)||'{}');
+for(const [n,v] of Object.entries(JSON.parse(localStorage.getItem(LEGACY)||'{}'))) if(v&&!picks['L'+n]) picks['L'+n]=v;
+let src='liked',cat='全部',q='',limit=60;
+const SRC={liked:'我讚過的',sucai:'素材集市',picked:'✓ 已勾選',all:'全部'};
+const save=()=>localStorage.setItem(KEY,JSON.stringify(picks));
+const inSrc=r=>src==='all'||(src==='picked'?picks[r.id]==='y':r.src===src);
+const match=r=>!q||(r.title+r.category+r.prompt+r.tags.join('')).toLowerCase().includes(q);
+const visible=()=>D.rows.filter(r=>inSrc(r)&&(cat==='全部'||r.category===cat)&&match(r));
+function chips(el,list,cur,on){el.innerHTML='';for(const [k,l] of list){const b=document.createElement('button');b.className='chip'+(k===cur?' on':'');b.textContent=l;b.onclick=()=>on(k);el.appendChild(b)}}
+function renderNav(){
+ chips(document.getElementById('srcs'),Object.entries(SRC).map(([k,l])=>[k,`${l}（${D.rows.filter(r=>k==='all'||(k==='picked'?picks[r.id]==='y':r.src===k)).length}）`]),src,k=>{src=k;cat='全部';limit=60;render()});
+ const cs=['全部',...new Set(D.rows.filter(inSrc).map(r=>r.category))];
+ chips(document.getElementById('cats'),cs.map(c=>[c,c==='全部'?'全部分類':`${c}（${D.rows.filter(r=>inSrc(r)&&r.category===c).length}）`]),cat,k=>{cat=k;limit=60;render()});
+}
+function renderStats(){const yes=D.rows.filter(r=>picks[r.id]==='y');const base=yes.length?yes:D.rows.filter(inSrc);
+ document.getElementById('count').textContent=`已勾 ✓ ${yes.length}（讚過 ${yes.filter(r=>r.src==='liked').length}／素材 ${yes.filter(r=>r.src==='sucai').length}）　✕ ${Object.values(picks).filter(v=>v==='n').length}　｜統計基準：${yes.length?'你勾 ✓ 的 '+yes.length+' 筆':'目前來源全部 '+base.length+' 筆'}`;
+ const st=document.getElementById('stats');st.innerHTML='';for(const f of D.features){const k=base.filter(r=>r.tags.includes(f)).length;const pct=base.length?Math.round(k/base.length*100):0;const d=document.createElement('div');d.innerHTML=`<div><b>${pct}%</b> ${f}（${k}）</div><div class="bar2"><i style="width:${pct}%"></i></div>`;st.appendChild(d)}}
+function renderGrid(){const g=document.getElementById('grid');g.innerHTML='';const vis=visible();
+ for(const r of vis.slice(0,limit)){const c=document.createElement('div');c.className='card'+(picks[r.id]==='y'?' yes':picks[r.id]==='n'?' no':'');
+ c.innerHTML=`<div class="thumb" style="background-image:url('${r.thumb}')"></div><div class="meta"><div class="cat">${r.src==='liked'?'讚過':'素材'} #${r.id.slice(1)}　${r.category}</div><div class="txt">${r.title||'—'}</div><div class="tags">${r.tags.map(t=>`<span class="tag">${t}</span>`).join('')}</div><details><summary>提示詞</summary>${r.prompt}</details><div class="btns"><button class="y">是我的菜 ✓</button><button class="x">不是 ✕</button></div></div>`;
+ c.querySelector('.y').onclick=()=>{picks[r.id]==='y'?delete picks[r.id]:picks[r.id]='y';save();render(false)};
+ c.querySelector('.x').onclick=()=>{picks[r.id]==='n'?delete picks[r.id]:picks[r.id]='n';save();render(false)};g.appendChild(c)}
+ document.getElementById('more').style.display=vis.length>limit?'block':'none';}
+function render(nav=true){if(nav)renderNav();renderStats();renderGrid();}
+document.getElementById('more').onclick=()=>{limit+=60;renderGrid()};
+document.getElementById('q').oninput=e=>{q=e.target.value.trim().toLowerCase();limit=60;renderGrid()};
+document.getElementById('exp').onclick=()=>{const o=document.getElementById('out');o.style.display='block';o.value=JSON.stringify({yes:D.rows.filter(r=>picks[r.id]==='y').map(r=>r.id),no:D.rows.filter(r=>picks[r.id]==='n').map(r=>r.id)});o.select();try{navigator.clipboard.writeText(o.value)}catch(e){}};
+document.getElementById('reset').onclick=()=>{if(confirm('清除全部選擇？')){picks={};localStorage.removeItem(LEGACY);save();render()}};
+render();
+</script></body></html>

@@ -750,7 +750,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({ onAskAI, o
                     {/* 設計大師 */}
                     <div className="bg-purple-50/20 border border-purple-100/80 rounded-xl p-4 mb-3">
                       <h4 className="font-bold text-purple-950 text-[13px] mb-1">✦ 設計大師 (Design Master)</h4>
-                      <p className="text-[11px] text-gray-700 leading-relaxed mb-2">整合 60+ 種 Markdown 設計系統規格書與 50+ 品牌設計規格書，專為高排版性圖卡與插圖設計。支援 10 種專業創作技能，可自訂版面、裝置解析度、比例與受眾定位。</p>
+                      <p className="text-[11px] text-gray-700 leading-relaxed mb-2">整合 60+ 種 Markdown 設計系統規格書與 50+ 品牌設計規格書，專為高排版性圖卡與插圖設計。支援 11 種專業創作技能，可自訂版面、裝置解析度、比例與受眾定位。</p>
                       <div className="grid grid-cols-2 gap-1.5 mb-2">
                         {[
                           { label: '模切貼圖', desc: '可切換「單圖、三視圖、貼貼套組」版面，支援一鍵表情與自訂壓字效果。選白色背景時會自動純化成純白。' },
@@ -763,6 +763,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({ onAskAI, o
                           { label: '知識漫畫', desc: '多格漫畫分鏡，生動講解故事或教學知識點' },
                           { label: '簡報投影片', desc: '排版完整、適合社群分享的單頁簡報底圖' },
                           { label: '網頁 UI', desc: '首頁、後台、App 等 UI 介面視覺排版' },
+                          { label: '標準字設計', desc: '中／日／英原創標準字：輸入文案、選「我的審美 DNA」風格卡，自動加上字形鎖與反電腦字體規則。可出 2×2 提案，預設透明背景直接進畫布。' },
                         ].map((m, i) => (
                           <div key={i} className="bg-white/80 border border-purple-100/50 rounded-lg px-2.5 py-2">
                             <div className="font-bold text-purple-700 text-[11px] mb-0.5">{m.label}</div>

@@ -48,6 +48,12 @@ export function atlasModelSupportsTransparency(model: string): boolean {
     return model === 'gpt-image-2.5-sunburst' || model === 'gpt-image-2.5-flare' || model === 'gpt-image-2.6-sunburst' || model === 'gpt-image-2.6-flare';
 }
 
+/** 模型能直接輸出透明 PNG（GPT 2.5／2.6、Seedream 5.5）。與 atlasModelSupportsTransparency 不同：
+ *  後者還代表 GPT 專用流程（原生遮罩局部重繪、GPT 拆層），不能把 Seedream 混進去。 */
+export function atlasModelNativeAlpha(model: string): boolean {
+    return !!(MODEL_CONFIGS as Record<string, ModelConfig | undefined>)[model]?.supportsTransparentBackground;
+}
+
 const NATIVE_ALPHA_PROMPT = '\nOUTPUT BACKGROUND: Use a real transparent alpha channel. This overrides any solid white, black or chroma-key background instructions above. Do not paint a checkerboard or any background color. Preserve the subject, white outlines, interior whites and semi-transparent details.';
 
 /** Seedream v4.5 / v5 — 8 種比例 × 2K/4K（使用 * 分隔符） */
@@ -324,6 +330,7 @@ const MODEL_CONFIGS: Record<AtlasGenerationModel, ModelConfig> = {
         sizeParam: 'size',
         useSeedream55Sizes: true,
         supportsBase64Output: true,
+        supportsTransparentBackground: true, // 官方 background: 'transparent'（PNG）
         img2imgId: 'bytedance/seedream-v5.5/edit',
         img2imgUseInputWrapper: false,
         img2imgImageParam: 'reference_images',

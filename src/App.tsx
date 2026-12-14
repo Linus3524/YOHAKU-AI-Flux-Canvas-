@@ -35,7 +35,9 @@ import { TextPropertyPanel } from './components/TextPropertyPanel';
 import { ShapePropertyPanel } from './components/ShapePropertyPanel'; 
 import { ArrowPropertyPanel } from './components/ArrowPropertyPanel';
 import { FloatingAssistant } from './components/FloatingAssistant'; 
-import { VALID_GEMINI_IMAGE_MODELS, DEFAULT_GEMINI_IMAGE_MODEL } from './ai/geminiImageModels';
+import { VALID_GEMINI_IMAGE_MODELS, DEFAULT_GEMINI_IMAGE_MODEL, GEMINI_IMAGE_MODEL } from './ai/geminiImageModels';
+import { LUMA_PLATE_ZH, LUMA_PLATE_EN } from './skills/typography/compiler';
+import { lumaKeyToTransparent } from './utils/lumaKey';
 import { getActiveGeminiTextModel, geminiTextModelLabel, TEXT_MODEL_FALLBACK_EVENT, TEXT_MODEL_STORAGE_KEY } from './ai/geminiTextModels';
 import { ArtboardPanel, downloadArtboard, downloadMultipleArtboards, exportArtboardsAsPDF, exportArtboardAsImage, dataUrlBytes } from './features/artboard';
 import type { ArtboardExportSettings } from './features/artboard';
@@ -1051,6 +1053,19 @@ const App: React.FC = () => {
 
         (async () => {
           try {
+            // 標準字設計：不支援原生透明的模型畫在純黑／純白底 → 先清底，再做亮度反混合轉成真透明
+            const lumaPlate = !meta?.prompt ? null
+              : (meta.prompt.includes(LUMA_PLATE_ZH.black) || meta.prompt.includes(LUMA_PLATE_EN.black)) ? 'black'
+              : (meta.prompt.includes(LUMA_PLATE_ZH.white) || meta.prompt.includes(LUMA_PLATE_EN.white)) ? 'white' : null;
+            if (lumaPlate) {
+              if (await hasTransparency(originalSrc).catch(() => false)) return;
+              const cleaned = await flattenBackgroundToColor(originalSrc, lumaPlate === 'black' ? '#000000' : '#ffffff');
+              const keyed = await lumaKeyToTransparent(cleaned, lumaPlate);
+              setElements(prev => prev.map(el => el.id === elementId && el.type === 'image' ? { ...el, src: keyed } : el));
+              cacheImage(elementId, keyed);
+              showToast('✅ 已轉成透明背景');
+              return;
+            }
             const wantsPlate = !!meta?.prompt && /BACKGROUND: (white|black)|100% pure (white|black) background/.test(meta.prompt);
             if (!wantsPlate && await hasTransparency(originalSrc).catch(() => false)) return; // finally 會清掉標籤
             const wantWhiteBg = !!meta?.prompt && (meta.prompt.includes('BACKGROUND: white') || meta.prompt.includes('Background: Strictly isolated on a solid, uniform, 100% pure white background'));
@@ -2211,11 +2226,13 @@ const App: React.FC = () => {
             onClose={() => setDesignMasterTargetId(null)}
             onGenerate={(prompt, count, model, autoRemoveBg, aspect, imageSizeOverride, refStyleIndex, refStyleScope, stickerDebgBorder, customSeed) => {
               setDesignMasterTargetId(null);
-              handleGenerate([el], count, prompt, model, autoRemoveBg, aspect, imageSizeOverride, refStyleIndex, refStyleScope, stickerDebgBorder, customSeed);
+              // 設計大師的「Nano Banana 3」＝ Gemini 路徑＋指定生圖模型（不改全域設定）
+              const isNb3 = model === 'nano-banana-3';
+              handleGenerate([el], count, prompt, isNb3 ? 'gemini' : model, autoRemoveBg, aspect, imageSizeOverride, refStyleIndex, refStyleScope, stickerDebgBorder, customSeed, false, isNb3 ? GEMINI_IMAGE_MODEL.nb3 : undefined);
             }}
             onGenerateBrandKit={(brief, model, resolution) => {
               setDesignMasterTargetId(null);
-              handleLogoBrandKit(el.id, brief, model, resolution).catch(e =>
+              handleLogoBrandKit(el.id, brief, model === 'nano-banana-3' ? 'gemini' : model, resolution).catch(e =>
                 showToast(`❌ 品牌套件生成失敗：${e?.message?.slice(0, 60) || '未知錯誤'}`)
               );
             }}

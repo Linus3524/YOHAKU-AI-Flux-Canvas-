@@ -15,7 +15,7 @@ import {
     hasTransparency
 } from '../utils/helpers';
 import { executeDynamicRemoval } from '../utils/DynamicBackgroundRemoval';
-import { DEFAULT_GPT_ADVANCED, type GptAdvancedOptions, atlasModelSupportsTransparency, callAtlasImg2Img, callAtlasInpaint, atlasModelSupportsImg2Img, downloadImageAsBase64, type GptImageQuality, type AtlasGenerationModel } from '../utils/atlasImage';
+import { DEFAULT_GPT_ADVANCED, type GptAdvancedOptions, atlasModelSupportsTransparency, atlasModelNativeAlpha, callAtlasImg2Img, callAtlasInpaint, atlasModelSupportsImg2Img, downloadImageAsBase64, type GptImageQuality, type AtlasGenerationModel } from '../utils/atlasImage';
 import { createGeminiClient, classifyAIError } from '../ai/geminiClient';
 import { prepareImageForGeneration, restoreTransparency } from '../ai/transparency';
 import { getGeminiImageCaps, geminiSupportsAspectRatio, GEMINI_IMAGE_MODEL } from '../ai/geminiImageModels';
@@ -1033,15 +1033,17 @@ CONSTRAINTS:
         }
     }, [elements, selectedElementIds, setElements, showToast]);
 
-    const handleGenerate = useCallback(async (selectedElements: CanvasElement[], count: 1 | 2 | 3 | 4 = 2, intentOverride?: string, modelOverride?: string, autoRemoveBg: boolean = false, aspectRatioOverride?: string, imageSizeOverride?: '1K' | '2K' | '4K', refStyleIndex?: number, refStyleScope?: 'all' | 'style-only', stickerDebgBorder?: boolean, customSeed?: number, transparentBgOverride = false) => {
+    const handleGenerate = useCallback(async (selectedElements: CanvasElement[], count: 1 | 2 | 3 | 4 = 2, intentOverride?: string, modelOverride?: string, autoRemoveBg: boolean = false, aspectRatioOverride?: string, imageSizeOverride?: '1K' | '2K' | '4K', refStyleIndex?: number, refStyleScope?: 'all' | 'style-only', stickerDebgBorder?: boolean, customSeed?: number, transparentBgOverride = false, geminiImageModelOverride?: string) => {
+        // 設計大師可指定 Gemini 生圖模型（例：標準字設計固定用 Nano Banana 3）；沒指定就用全域設定
+        const effImageModel = geminiImageModelOverride || imageModel;
         const generationModel = modelOverride || generationModelGlobal;
         const wantsTransparent = autoRemoveBg || transparentBgOverride;
         // 原生透明：Atlas 的 GPT 系列，或 Gemini 路徑上支援 background=transparent 的模型（Nano Banana 3）
-        const geminiCaps = generationModel === 'gemini' ? getGeminiImageCaps(imageModel) : null;
+        const geminiCaps = generationModel === 'gemini' ? getGeminiImageCaps(effImageModel) : null;
         // 設計大師的「純白／純黑底」也走 autoRemoveBg，但要的是不透明底板，不能給透明
         const wantsSolidPlate = /BACKGROUND: (white|black)|100% pure (white|black) background/.test(intentOverride || '');
         const geminiNativeAlpha = !!geminiCaps?.nativeTransparency && !wantsSolidPlate;
-        const atlasNativeAlpha = atlasModelSupportsTransparency(generationModel);
+        const atlasNativeAlpha = atlasModelNativeAlpha(generationModel);
         const nativeTransparency = atlasNativeAlpha || geminiNativeAlpha;
         const baseSeed = customSeed !== undefined ? customSeed : Math.floor(Math.random() * 2147483647);
         // 解析度：呼叫端可覆寫（例：LINE 貼圖強制 4K 高解析），否則用全域設定
@@ -1362,12 +1364,12 @@ CONSTRAINTS:
                   const refParts = noteRefImages.map(r => ({ inlineData: { data: r.data, mimeType: r.mimeType } }));
                   const textPart = { text: promptText };
                   let targetRatio = frame.aspectRatioLabel;
-                  if (!geminiSupportsAspectRatio(imageModel, targetRatio) && !['1:1', '3:4', '4:3', '9:16', '16:9'].includes(targetRatio)) targetRatio = '1:1';
+                  if (!geminiSupportsAspectRatio(effImageModel, targetRatio) && !['1:1', '3:4', '4:3', '9:16', '16:9'].includes(targetRatio)) targetRatio = '1:1';
                   
                   const frameSeed = baseSeed + idx;
                   const generatedSrc = await geminiGenerateImage(
                       { parts: [...refParts, textPart], aspectRatio: targetRatio, imageSize: effImageSize, seed: frameSeed },
-                      { apiKey, model: imageModel },
+                      { apiKey, model: effImageModel },
                   );
                   if (generatedSrc) {
                       const newImageElement: ImageElement = {
@@ -1411,7 +1413,7 @@ CONSTRAINTS:
               targetAspectRatio = '1:1';
           }
           // Coerce to supported Gemini aspect ratios（Nano Banana 3 支援的比例原樣保留）
-          if (!geminiSupportsAspectRatio(imageModel, targetAspectRatio) && !['1:1', '3:4', '4:3', '9:16', '16:9'].includes(targetAspectRatio)) {
+          if (!geminiSupportsAspectRatio(effImageModel, targetAspectRatio) && !['1:1', '3:4', '4:3', '9:16', '16:9'].includes(targetAspectRatio)) {
               if (targetAspectRatio === '4:5' || targetAspectRatio === '2:3') targetAspectRatio = '3:4';
               else if (targetAspectRatio === '3:2') targetAspectRatio = '4:3';
               else if (targetAspectRatio === '21:9') targetAspectRatio = '16:9';
@@ -1474,7 +1476,7 @@ CONSTRAINTS:
             const wantAlpha = geminiNativeAlpha && (wantsTransparent || firstElHadTransparency);
             let resultSrc = await geminiGenerateImage(
                 { parts, aspectRatio: targetAspectRatio, imageSize: effImageSize, seed: seedValue, transparentBackground: wantAlpha },
-                { apiKey, model: imageModel },
+                { apiKey, model: effImageModel },
             );
             // 原生透明的結果不需要再還原；真的沒拿到透明時才退回既有去背鏈
             if (resultSrc && wantAlpha && firstElHadTransparency && !(await hasTransparency(resultSrc))) {

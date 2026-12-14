@@ -1,5 +1,7 @@
 // 設計大師面板 — 更加精緻的 iOS/macOS 玻璃質感介面，解決多重滾動條與按鈕沉重感
-import { atlasModelSupportsTransparency, modelSupportsSeed } from '../utils/atlasImage';
+import { atlasModelSupportsTransparency, atlasModelNativeAlpha, modelSupportsSeed } from '../utils/atlasImage';
+import { TypographySkillSection } from './TypographySkillSection';
+import { TYPOGRAPHY_DEFAULT_CONFIG, compileTypographyPrompt, aspectForTypography, type TypographyConfig } from '../skills/typography/compiler';
 import React, { useState } from 'react';
 import { newGenAI } from '../ai/geminiClient';
 import { getActiveGeminiTextModel } from '../ai/geminiTextModels';
@@ -87,6 +89,7 @@ export interface DesignMasterPersistState {
 
 const MODEL_OPTIONS: { id: string; label: string; badge: string; needsAtlas: boolean }[] = [
   { id: 'gemini', label: 'Gemini 3 Flash / Pro', badge: 'Gemini Key', needsAtlas: false },
+  { id: 'nano-banana-3', label: 'Nano Banana 3', badge: 'Gemini Key', needsAtlas: false },
   { id: 'gpt-image-2', label: 'GPT Image 2', badge: 'Atlas Cloud', needsAtlas: true },
   { id: 'gpt-image-2.5-sunburst', label: 'GPT Image 2.5 Sunburst', badge: 'Atlas Cloud', needsAtlas: true },
   { id: 'gpt-image-2.5-flare', label: 'GPT Image 2.5 Flare', badge: 'Atlas Cloud', needsAtlas: true },
@@ -145,7 +148,12 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
   };
   const [configs, setConfigs] = useState<Record<SkillType, any>>(() => {
     // 有上次設定（同一張便利貼重複進入）→ 直接還原
-    if (initialState?.configs) return initialState.configs;
+    // 舊存檔沒有新加入的技能（例如標準字設計）→ 補上預設值
+    if (initialState?.configs) {
+      const restored: any = { ...initialState.configs };
+      SKILL_LIST.forEach(skill => { if (!restored[skill.id]) restored[skill.id] = { ...skill.defaultConfig }; });
+      return restored;
+    }
 
     const firstLine = noteContent.split('\n')[0]?.trim() || '';
     const remainingText = noteContent.split('\n').slice(1).join('\n')?.trim() || '';
@@ -159,6 +167,7 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
     initialConfigs.cover.title = firstLine;
     initialConfigs.cover.subtitle = remainingText;
     initialConfigs.logo.brandName = firstLine;
+    initialConfigs.typography = { ...TYPOGRAPHY_DEFAULT_CONFIG, styleIds: [...TYPOGRAPHY_DEFAULT_CONFIG.styleIds], text: firstLine.length <= 20 ? firstLine : '' };
 
     return initialConfigs;
   });
@@ -262,8 +271,27 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
     }));
   };
 
+  // 能直接輸出透明 PNG 的模型：Nano Banana 3、Seedream 5.5、GPT Image 2.5／2.6
+  const modelNativeAlpha = model === 'nano-banana-3' || atlasModelNativeAlpha(model);
+
+  const handleGenerateTypography = () => {
+    const cfg = configs.typography as TypographyConfig;
+    if (!cfg.text.trim()) {
+      showToast('⚠️ 請先輸入主文案');
+      return;
+    }
+    const prompt = compileTypographyPrompt(cfg, model, modelNativeAlpha);
+    // 透明：原生透明模型直接要 alpha；其他模型畫在純色底，進畫布後做亮度反混合。
+    // 純白／純黑底：交給既有的底板清理；原生透明的 Atlas 模型此時不能開 autoRemoveBg，否則會被送成透明。
+    const autoRemoveBg = cfg.background === 'transparent' || !atlasModelNativeAlpha(model);
+    const seedParam = useCustomSeed && customSeedValue !== '' ? Number(customSeedValue) : undefined;
+    persistState();
+    onGenerate(prompt, count, model, autoRemoveBg, aspectForTypography(cfg), '2K', undefined, undefined, undefined, seedParam);
+  };
+
   const handleGenerate = () => {
     if (isGenerating) return;
+    if (activeSkill === 'typography') return handleGenerateTypography();
     const prompt = buildSkillPrompt(activeSkill, content, { ...configs[activeSkill], nativeTransparency: atlasModelSupportsTransparency(model) }, referenceImages);
     const isSticker = activeSkill === 'sticker';
     const isIcon = activeSkill === 'icon';
@@ -411,8 +439,8 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
         {/* 捲動內容區域 */}
         <div className="flex-1 overflow-y-auto design-master-scroll p-6 space-y-6">
           
-          {/* 內容素材 */}
-          <div>
+          {/* 內容素材（標準字設計有自己的文案欄位） */}
+          {activeSkill !== 'typography' && (<div>
             <div className="text-[12px] font-bold text-[#475569] mb-2 flex items-center justify-between">
               <div className="flex items-center gap-1.5">
                 內容素材 <span className="font-normal text-gray-400 text-[11px]">(將提供給 AI 繪圖參考)</span>
@@ -437,7 +465,7 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
               placeholder="請輸入畫面描述，或使用便利貼預設內容..."
               className="w-full text-[13px] text-[#1E293B] bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-3 h-20 resize-none overflow-y-auto transition-all focus:outline-none focus:bg-white focus:border-[#AF52DE] focus:ring-4 focus:ring-[#AF52DE]/10 leading-relaxed"
             />
-          </div>
+          </div>)}
 
           {/* 參考圖（與便利貼上的參考圖插槽同步，所有 skill 模式共用） */}
           {onUpdateReferenceImages && (() => {
@@ -698,6 +726,15 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
           </div>
 
           {/* 核心 Skill 專用文字輸入 */}
+          {activeSkill === 'typography' && (
+            <TypographySkillSection
+              config={configs.typography ?? TYPOGRAPHY_DEFAULT_CONFIG}
+              onChange={patch => setConfigs(prev => ({ ...prev, typography: { ...(prev.typography ?? TYPOGRAPHY_DEFAULT_CONFIG), ...patch } }))}
+              model={model}
+              nativeAlpha={modelNativeAlpha}
+            />
+          )}
+
           {activeSkill === 'cover' && (
             <div className="flex flex-col gap-4 bg-purple-50/20 p-4 rounded-2xl border border-purple-100/30">
               <div>
@@ -1706,7 +1743,7 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
               );
             })}
           {/* 進階選項 (Seed 設定)：不支援 seed 的模型（GPT Image 2）不顯示，避免設了無效 */}
-          {modelSupportsSeed(model) && (
+          {modelSupportsSeed(model) && model !== 'nano-banana-3' && (
           <div className="mt-6 pt-5 border-t border-gray-100/80 pb-2">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-1.5">
