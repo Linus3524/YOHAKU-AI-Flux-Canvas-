@@ -291,7 +291,7 @@ export const DraggableOutpaintingPanel: React.FC<{
                             <option value="gpt-image-2.6-flare" disabled={!hasAtlasKey}>GPT 2.6 Flare · 快速</option>
                             <option value="nano-banana-3">Nano Banana 3 · 原圖不動</option>
                             <option value="gemini">Nano Banana 2.1</option>
-                            <option value="seedream-v5-pro" disabled={!hasAtlasKey}>即夢 Pro</option>
+                            <option value="seedream-v5-pro" disabled={!hasAtlasKey}>Seedream Pro</option>
                         </select>
                     </div>
 

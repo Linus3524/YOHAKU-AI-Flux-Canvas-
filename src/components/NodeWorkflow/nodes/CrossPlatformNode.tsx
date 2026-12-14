@@ -21,7 +21,7 @@ function resolutionOptionsForModel(model: string): NodeResolutionOption[] {
   if (model === 'seedream-v5-pro') return [{ value: '2K', label: '2K（最高）' }];
   if (model === 'seedream-v5') return [{ value: '2K', label: '2K' }, { value: '4K', label: '3K' }];
   if (model === 'seedream-v4.5') return [{ value: '2K', label: '2K' }, { value: '4K', label: '4K' }];
-  if (model === 'qwen-image-2' || model === 'flux-2-pro') return [{ value: '2K', label: '1.5K' }, { value: '4K', label: '2K max' }];
+  if (model === 'qwen-image-2' || model === 'qwen-image-3-pro' || model === 'flux-2-pro') return [{ value: '2K', label: '1.5K' }, { value: '4K', label: '2K max' }];
   if (model === 'gpt-image-2' || model === 'gpt-image-2.5-sunburst' || model === 'gpt-image-2.5-flare' || model === 'gpt-image-2.6-sunburst' || model === 'gpt-image-2.6-flare') return [{ value: '2K', label: 'Medium' }, { value: '4K', label: 'High' }];
   return [{ value: '2K', label: '2K' }];
 }

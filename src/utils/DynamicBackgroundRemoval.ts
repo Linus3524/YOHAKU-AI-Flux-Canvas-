@@ -366,7 +366,7 @@ export const executeIsolationRemoval = async (imageSrc: string, engine: DynamicR
         throw new Error('請先設定 Gemini API Key 才能使用智慧去背');
     }
 
-    if (onProgress) onProgress(`智慧去背: 使用目前選擇的 ${engine.model === 'gemini' ? 'Gemini' : engine.model === 'gpt-image-2' ? 'GPT Image 2' : '即夢 Pro'} 模型隔離主體`);
+    if (onProgress) onProgress(`智慧去背: 使用目前選擇的 ${engine.model === 'gemini' ? 'Gemini' : engine.model === 'gpt-image-2' ? 'GPT Image 2' : 'Seedream Pro'} 模型隔離主體`);
 
     // 1. 判斷隔離底色。有 Gemini key 時用語意分析（能辨識玻璃/薄紗等半透明特例，
     //    避免有色半透明被補色永久污染）；否則退回本地像素分析。

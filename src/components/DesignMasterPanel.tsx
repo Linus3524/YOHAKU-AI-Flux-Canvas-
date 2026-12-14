@@ -93,10 +93,12 @@ const MODEL_OPTIONS: { id: string; label: string; badge: string; needsAtlas: boo
   { id: 'gpt-image-2.6-sunburst', label: 'GPT Image 2.6 Sunburst', badge: 'Atlas Cloud', needsAtlas: true },
   { id: 'gpt-image-2.6-flare', label: 'GPT Image 2.6 Flare', badge: 'Atlas Cloud', needsAtlas: true },
   { id: 'flux-2-pro', label: 'FLUX.2 Pro', badge: 'Atlas Cloud', needsAtlas: true },
-  { id: 'seedream-v4.5', label: '即夢 Seedream v4.5', badge: 'Atlas Cloud', needsAtlas: true },
-  { id: 'seedream-v5', label: '即夢 Seedream v5 Lite', badge: 'Atlas Cloud', needsAtlas: true },
-  { id: 'seedream-v5-pro', label: '即夢 Seedream v5 Pro', badge: 'Atlas Cloud', needsAtlas: true },
-  { id: 'qwen-image-2', label: '通義千問 Qwen Image 2.0', badge: 'Atlas Cloud', needsAtlas: true },
+  { id: 'seedream-v4.5', label: 'Seedream v4.5', badge: 'Atlas Cloud', needsAtlas: true },
+  { id: 'seedream-v5', label: 'Seedream v5 Lite', badge: 'Atlas Cloud', needsAtlas: true },
+  { id: 'seedream-v5.5', label: 'Seedream 5.5', badge: 'Atlas Cloud', needsAtlas: true },
+  { id: 'seedream-v5-pro', label: 'Seedream v5 Pro', badge: 'Atlas Cloud', needsAtlas: true },
+  { id: 'qwen-image-3-pro', label: 'Qwen Image 3.0 Pro', badge: 'Atlas Cloud', needsAtlas: true },
+  { id: 'qwen-image-2', label: 'Qwen Image 2.0', badge: 'Atlas Cloud', needsAtlas: true },
 ];
 
 export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({

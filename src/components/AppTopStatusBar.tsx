@@ -6,7 +6,7 @@ const generationModelLabel = (generationModel: string, imageModel: string) =>
   generationModel === 'gemini'
     ? geminiImageModelLabel(imageModel)
     : NODE_IMAGE_MODELS.find(option => option.id === generationModel)?.label
-      ?? (generationModel === 'qwen-image-2' ? '通義千問 Qwen Image 2.0' : generationModel);
+      ?? (generationModel === 'qwen-image-2' ? 'Qwen Image 2.0' : generationModel === 'qwen-image-3-pro' ? 'Qwen Image 3.0 Pro' : generationModel);
 
 export const AppTopStatusBar = ({
   isKeyValid,

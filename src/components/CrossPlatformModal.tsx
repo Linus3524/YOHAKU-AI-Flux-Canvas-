@@ -10,10 +10,12 @@ const MODEL_OPTIONS: { id: string; label: string; badge: string; needsAtlas: boo
   { id: 'gpt-image-2.6-sunburst', label: 'GPT Image 2.6 Sunburst', badge: 'Atlas Cloud', needsAtlas: true },
   { id: 'gpt-image-2.6-flare', label: 'GPT Image 2.6 Flare', badge: 'Atlas Cloud', needsAtlas: true },
   { id: 'flux-2-pro', label: 'FLUX.2 Pro', badge: 'Atlas Cloud', needsAtlas: true },
-  { id: 'seedream-v4.5', label: '即夢 Seedream v4.5', badge: 'Atlas Cloud', needsAtlas: true },
-  { id: 'seedream-v5', label: '即夢 Seedream v5 Lite', badge: 'Atlas Cloud', needsAtlas: true },
-  { id: 'seedream-v5-pro', label: '即夢 Seedream v5 Pro', badge: 'Atlas Cloud', needsAtlas: true },
-  { id: 'qwen-image-2', label: '通義千問 Qwen Image 2.0', badge: 'Atlas Cloud', needsAtlas: true },
+  { id: 'seedream-v4.5', label: 'Seedream v4.5', badge: 'Atlas Cloud', needsAtlas: true },
+  { id: 'seedream-v5', label: 'Seedream v5 Lite', badge: 'Atlas Cloud', needsAtlas: true },
+  { id: 'seedream-v5.5', label: 'Seedream 5.5', badge: 'Atlas Cloud', needsAtlas: true },
+  { id: 'seedream-v5-pro', label: 'Seedream v5 Pro', badge: 'Atlas Cloud', needsAtlas: true },
+  { id: 'qwen-image-3-pro', label: 'Qwen Image 3.0 Pro', badge: 'Atlas Cloud', needsAtlas: true },
+  { id: 'qwen-image-2', label: 'Qwen Image 2.0', badge: 'Atlas Cloud', needsAtlas: true },
 ];
 
 interface CrossPlatformModalProps {
@@ -34,7 +36,7 @@ function resolutionOptionsForModel(model: string): ResolutionOption[] {
   if (model === 'seedream-v5-pro') return [{ id: '2K', label: '2K（最高）' }];
   if (model === 'seedream-v5') return [{ id: '2K', label: '2K' }, { id: '4K', label: '3K（高畫質）' }];
   if (model === 'seedream-v4.5') return [{ id: '2K', label: '2K' }, { id: '4K', label: '4K（高畫質）' }];
-  if (model === 'qwen-image-2' || model === 'flux-2-pro') return [{ id: '2K', label: '約 1.5K' }, { id: '4K', label: '2K（最高）' }];
+  if (model === 'qwen-image-2' || model === 'qwen-image-3-pro' || model === 'flux-2-pro') return [{ id: '2K', label: '約 1.5K' }, { id: '4K', label: '2K（最高）' }];
   if (model === 'gpt-image-2' || model === 'gpt-image-2.5-sunburst' || model === 'gpt-image-2.5-flare' || model === 'gpt-image-2.6-sunburst' || model === 'gpt-image-2.6-flare') return [{ id: '2K', label: 'Medium' }, { id: '4K', label: 'High' }];
   return [{ id: '2K', label: '2K' }, { id: '4K', label: '4K' }];
 }
@@ -172,7 +174,7 @@ export const CrossPlatformModal: React.FC<CrossPlatformModalProps> = ({ imageNam
             ? 'Seedream 5 Pro Edit 的 Atlas 輸出上限為 2K；3K 是 Seedream 5 Lite 的高畫質檔。'
             : model === 'seedream-v5'
               ? 'Seedream 5 Lite 提供 2K／3K 兩檔。'
-              : model === 'qwen-image-2' || model === 'flux-2-pro'
+              : model === 'qwen-image-2' || model === 'qwen-image-3-pro' || model === 'flux-2-pro'
                 ? '此 Edit 模型最長邊上限為 2048px。'
             : '僅影響生圖輸出的畫質等級。解析度越高生成時間越長。'}
         </p>

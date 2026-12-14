@@ -1690,7 +1690,7 @@ Render the full image. Outside the white mask, keep everything as close to IMAGE
                     {atlasKey && <option value="gpt-image-2.5-flare">GPT 2.5 Flare · 快速</option>}
                     {atlasKey && <option value="gpt-image-2.6-sunburst">GPT 2.6 Sunburst · 精細</option>}
                     {atlasKey && <option value="gpt-image-2.6-flare">GPT 2.6 Flare · 快速</option>}
-                    {atlasKey && <option value="seedream-v5-pro">即夢 Seedream 5.0 Pro</option>}
+                    {atlasKey && <option value="seedream-v5-pro">Seedream 5.0 Pro</option>}
                     <option value="nano-banana-3" disabled={!apiKey}>Nano Banana 3 · 遮罩外不動{!apiKey ? ' (需 Key)' : ''}</option>
                     <option value="gemini" disabled={!apiKey}>Nano Banana 2.1（相容模式）{!apiKey ? ' (需 Key)' : ''}</option>
                   </select>

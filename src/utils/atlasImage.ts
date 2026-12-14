@@ -11,7 +11,7 @@ const ATLAS_BASE_URL = 'https://api.atlascloud.ai/api/v1';
 const POLL_INTERVAL_MS = 2500;
 const MAX_WAIT_MS = 600000; // 10 minutes（參考圖模式需要更長時間）
 
-export type AtlasGenerationModel = 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare' | 'gpt-image-2' | 'seedream-v4.5' | 'seedream-v5' | 'seedream-v5-pro' | 'qwen-image-2' | 'flux-2-pro';
+export type AtlasGenerationModel = 'gpt-image-2.5-sunburst' | 'gpt-image-2.5-flare' | 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare' | 'gpt-image-2' | 'seedream-v4.5' | 'seedream-v5' | 'seedream-v5-pro' | 'seedream-v5.5' | 'qwen-image-2' | 'qwen-image-3-pro' | 'flux-2-pro';
 
 export const GPT_IMAGE_QUALITIES = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type GptImageQuality = typeof GPT_IMAGE_QUALITIES[number];
@@ -115,6 +115,21 @@ export const SEEDREAM_PRO_SIZES: { ratio: string; label: string; w2k: string; w4
     { ratio: '3:1', label: '3:1', w2k: '2720*1530', w4k: '2720*1530' },
 ];
 
+/** Seedream 5.5（即夢同代）— 官方固定尺寸；不支援的比例取最接近的官方尺寸 */
+export const SEEDREAM_55_SIZES: { ratio: string; label: string; w2k: string; w4k: string }[] = [
+    { ratio: '1:1',  label: '1:1',  w2k: '2048*2048', w4k: '2880*2880' },
+    { ratio: '4:3',  label: '4:3',  w2k: '2368*1776', w4k: '3264*2448' },
+    { ratio: '3:4',  label: '3:4',  w2k: '1776*2368', w4k: '2448*3264' },
+    { ratio: '4:5',  label: '4:5',  w2k: '1776*2368', w4k: '2448*3264' },
+    { ratio: '16:9', label: '16:9', w2k: '2816*1584', w4k: '3840*2160' },
+    { ratio: '9:16', label: '9:16', w2k: '1584*2816', w4k: '2160*3840' },
+    { ratio: '3:2',  label: '3:2',  w2k: '2496*1664', w4k: '3504*2336' },
+    { ratio: '2:3',  label: '2:3',  w2k: '1664*2496', w4k: '2336*3504' },
+    { ratio: '21:9', label: '21:9', w2k: '3136*1344', w4k: '4368*1872' },
+    { ratio: '2.6:1', label: '2.6:1', w2k: '3136*1344', w4k: '4368*1872' },
+    { ratio: '3:1', label: '3:1', w2k: '3136*1344', w4k: '4368*1872' },
+];
+
 /**
  * GPT Image 2 Edit — Atlas 現已接受任意 WIDTHxHEIGHT（寬高須為 16 的倍數，比例 1:3～3:1）。
  * Medium／High 只由 quality 控制，兩檔使用相同的精確平台比例，避免切換畫質時構圖尺寸跟著改變。
@@ -152,8 +167,9 @@ export const GPT_25_SIZES = [
 export function getModelSizes(model: AtlasGenerationModel) {
     if (atlasModelSupportsTransparency(model)) return GPT_25_SIZES;
     if (model === 'gpt-image-2') return GPT_SIZES;
-    if (model === 'qwen-image-2' || model === 'flux-2-pro') return QWEN_SIZES;
+    if (model === 'qwen-image-2' || model === 'qwen-image-3-pro' || model === 'flux-2-pro') return QWEN_SIZES;
     if (model === 'seedream-v5-pro') return SEEDREAM_PRO_SIZES;
+    if (model === 'seedream-v5.5') return SEEDREAM_55_SIZES;
     if (model === 'seedream-v5') return SEEDREAM_LITE_SIZES;
     return ATLAS_SIZES;
 }
@@ -169,6 +185,7 @@ interface ModelConfig {
     useQwenSizes?: boolean;       // true = 使用 QWEN_SIZES（* 分隔，max 2048px）
     useSeedreamLiteSizes?: boolean; // true = 使用 Seedream v5 Lite 的 2K／3K 尺寸表
     useSeedreamProSizes?: boolean; // true = 使用 SEEDREAM_PRO_SIZES（* 分隔，總畫素 ≤2K）
+    useSeedream55Sizes?: boolean;  // true = 使用 SEEDREAM_55_SIZES（官方固定尺寸，最高約 4K）
     supportsBase64Output?: boolean; // 支援 enable_base64_output
     supportsTransparentBackground?: boolean;
     supportsGpt26Features?: boolean; // complexity / GIF（GPT Image 2.6）
@@ -181,6 +198,7 @@ interface ModelConfig {
     img2imgUseInputWrapper?: boolean;
     img2imgImageParam?: string;
     img2imgImageIsArray?: boolean;
+    img2imgMaxSide?: number;      // 圖生圖輸出尺寸上限（長邊），超過依比例縮小
 }
 
 const MODEL_CONFIGS: Record<AtlasGenerationModel, ModelConfig> = {
@@ -299,6 +317,19 @@ const MODEL_CONFIGS: Record<AtlasGenerationModel, ModelConfig> = {
         img2imgImageParam: 'images',
         img2imgImageIsArray: true,
     },
+    // 即夢 Seedream 5.5：與即夢網頁版同代，中文排版強、單價最低；編輯最多 10 張參考圖
+    'seedream-v5.5': {
+        id: 'bytedance/seedream-v5.5/text-to-image',
+        useInputWrapper: false,
+        sizeParam: 'size',
+        useSeedream55Sizes: true,
+        supportsBase64Output: true,
+        img2imgId: 'bytedance/seedream-v5.5/edit',
+        img2imgUseInputWrapper: false,
+        img2imgImageParam: 'reference_images',
+        img2imgImageIsArray: true,
+        maxReferenceImages: 10,
+    },
     'qwen-image-2': {
         supportsSeed: true,
         id: 'qwen/qwen-image-2.0/text-to-image',
@@ -310,6 +341,20 @@ const MODEL_CONFIGS: Record<AtlasGenerationModel, ModelConfig> = {
         img2imgUseInputWrapper: false,
         img2imgImageParam: 'images',
         img2imgImageIsArray: true,
+    },
+    // 通義千問 Qwen Image 3.0 Pro：擅長海報／資訊圖的中英日文字排版；只回傳網址（不支援 base64 輸出）
+    'qwen-image-3-pro': {
+        supportsSeed: true,
+        id: 'qwen-image-3.0-pro/text-to-image',
+        useInputWrapper: false,
+        sizeParam: 'size',
+        useQwenSizes: true,
+        img2imgId: 'qwen-image-3.0-pro/edit',
+        img2imgUseInputWrapper: false,
+        img2imgImageParam: 'reference_image_urls',
+        img2imgImageIsArray: true,
+        img2imgMaxSide: 1440,
+        maxReferenceImages: 3,
     },
     'flux-2-pro': {
         supportsSeed: true,
@@ -334,11 +379,13 @@ function resolveSize(
     useSeedreamLiteSizes?: boolean,
     useSeedreamProSizes?: boolean,
     useGpt25Sizes?: boolean,
+    useSeedream55Sizes?: boolean,
 ): string | undefined {
     const table = useGpt25Sizes ? GPT_25_SIZES : useGptSizes ? GPT_SIZES
         : useQwenSizes ? QWEN_SIZES
         : useSeedreamLiteSizes ? SEEDREAM_LITE_SIZES
         : useSeedreamProSizes ? SEEDREAM_PRO_SIZES
+        : useSeedream55Sizes ? SEEDREAM_55_SIZES
         : ATLAS_SIZES;
     const entry = table.find(s => s.ratio === ratio);
     if (!entry) return undefined;
@@ -609,7 +656,7 @@ function buildT2IBody(config: ModelConfig, prompt: string, options?: AtlasCallOp
         prompt += NATIVE_ALPHA_PROMPT;
     }
     if (config.sizeParam && options?.ratio && options.ratio !== 'Original') {
-        const size = resolveSize(options.ratio, options.quality ?? '2K', config.useGptSizes, config.useQwenSizes, config.useSeedreamLiteSizes, config.useSeedreamProSizes, config.useGpt25Sizes);
+        const size = resolveSize(options.ratio, options.quality ?? '2K', config.useGptSizes, config.useQwenSizes, config.useSeedreamLiteSizes, config.useSeedreamProSizes, config.useGpt25Sizes, config.useSeedream55Sizes);
         if (size) extra[config.sizeParam] = size;
     }
     if (config.supportsQualityParam) {
@@ -673,6 +720,17 @@ export async function callAtlasGenerate(
 
 // ── 圖生圖 ─────────────────────────────────────────────
 
+/** 'W*H' / 'WxH' 依比例縮到長邊 ≤ maxSide（不支援大尺寸的圖生圖模型用） */
+function clampSizeToMaxSide(size: string, maxSide?: number): string {
+    const m = size.match(/^(\d+)([*x])(\d+)$/);
+    if (!maxSide || !m) return size;
+    const w = +m[1], h = +m[3];
+    const k = maxSide / Math.max(w, h);
+    if (k >= 1) return size;
+    const even = (v: number) => Math.max(512, Math.floor(v * k / 16) * 16);
+    return `${even(w)}${m[2]}${even(h)}`;
+}
+
 // images: 第一張為主參考圖，其餘為便利貼附加參考圖
 function buildI2IBody(config: ModelConfig, prompt: string, images: string[], options?: AtlasCallOptions) {
     const imgParam = config.img2imgImageParam  ?? 'images';
@@ -684,8 +742,8 @@ function buildI2IBody(config: ModelConfig, prompt: string, images: string[], opt
         prompt += NATIVE_ALPHA_PROMPT;
     }
     if (config.sizeParam && options?.ratio && options.ratio !== 'Original') {
-        const size = resolveSize(options.ratio, options.quality ?? '2K', config.useGptSizes, config.useQwenSizes, config.useSeedreamLiteSizes, config.useSeedreamProSizes, config.useGpt25Sizes);
-        if (size) extra[config.sizeParam] = size;
+        const size = resolveSize(options.ratio, options.quality ?? '2K', config.useGptSizes, config.useQwenSizes, config.useSeedreamLiteSizes, config.useSeedreamProSizes, config.useGpt25Sizes, config.useSeedream55Sizes);
+        if (size) extra[config.sizeParam] = clampSizeToMaxSide(size, config.img2imgMaxSide);
     }
     if (config.supportsQualityParam) {
         extra['quality'] = config.useGpt25Sizes ? (options?.gptQuality ?? 'medium') : qualityToGpt(options?.quality);

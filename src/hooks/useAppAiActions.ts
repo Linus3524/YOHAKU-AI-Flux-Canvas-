@@ -191,7 +191,7 @@ export const useAppAiActions = ({
           showToast('ℹ️ 原圖為透明背景，已略過背景圖層');
       }
       setIsGenerating(true);
-      const modeLabel = selectedModel === 'nano-banana-3' ? 'Nano Banana 3 原生拆層' : selectedModel === 'gpt-image-2.6-sunburst' ? 'GPT Image 2.6 Sunburst' : selectedModel === 'gpt-image-2.6-flare' ? 'GPT Image 2.6 Flare' : selectedModel === 'gpt-image-2.5-sunburst' ? 'GPT Image 2.5 Sunburst' : selectedModel === 'gpt-image-2.5-flare' ? 'GPT Image 2.5 Flare' : selectedModel === 'seedream-v5-pro' ? '即夢 Seedream 5.0 Pro' : selectedModel === 'gpt-image-2' ? 'GPT Image 2' : 'Gemini';
+      const modeLabel = selectedModel === 'nano-banana-3' ? 'Nano Banana 3 原生拆層' : selectedModel === 'gpt-image-2.6-sunburst' ? 'GPT Image 2.6 Sunburst' : selectedModel === 'gpt-image-2.6-flare' ? 'GPT Image 2.6 Flare' : selectedModel === 'gpt-image-2.5-sunburst' ? 'GPT Image 2.5 Sunburst' : selectedModel === 'gpt-image-2.5-flare' ? 'GPT Image 2.5 Flare' : selectedModel === 'seedream-v5-pro' ? 'Seedream 5.0 Pro' : selectedModel === 'gpt-image-2' ? 'GPT Image 2' : 'Gemini';
       showToast(`✨ 魔法分層啟動中（${modeLabel}）...`);
 
       const taskIds = [...(options.includeBackground ? ['background'] : []), ...plan.layers.map(layer => layer.id)];

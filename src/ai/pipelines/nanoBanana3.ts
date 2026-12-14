@@ -283,6 +283,10 @@ async function decomposeRaw(
         `Decompose this image into ${n} separate full-canvas registered layers, keeping every element at its EXACT original pixel coordinates, scale and rotation.`,
         'Layer 0 is the background with the removed subjects naturally inpainted; layers 1+ are the main subjects/elements on fully transparent backgrounds (RGBA), ordered back to front.',
         'Do not redraw, restyle, recolor or move anything; the layers stacked together must reproduce the original image.',
+        // NB3 會重新畫每一層，常把淡彩／低彩度的原圖畫成高對比（頭髮變黑、食物變深）→ 明確要求色調照抄
+        'COLOR FIDELITY IS CRITICAL: copy every pixel\'s color exactly as it appears in the source — same hue, saturation, brightness and contrast.',
+        'Keep the original\'s overall tonal look (e.g. soft, faded, pastel, low-saturation or washed-out colors stay exactly that way). Do not enhance, darken, deepen shadows, add contrast, vivify or "correct" colors, and do not replace light tones with darker realistic ones (hair, skin, food, fabric, sky).',
+        'Preserve the original art style, line work, texture and medium; each layer must look like a cut-out from the source, not a re-rendering.',
         'Edge pixels of each foreground layer must keep the element\'s own colors (no colored matte, halo or fringe).',
         'Each element must appear in exactly ONE layer. Never output a combined, merged or group layer that repeats elements already given their own layer.',
         opts.hint ? `Separation guidance: ${opts.hint}` : '',
