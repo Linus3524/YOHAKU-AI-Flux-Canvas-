@@ -1,4 +1,6 @@
-import type { MutableRefObject } from 'react';
+import { useEffect, useState, type MutableRefObject } from 'react';
+import { TypographyResultPicker, resultLabel, type TypographyResultAction } from './TypographyResultPicker';
+import type { TypographyConfig } from '../skills/typography/compiler';
 
 export const GeneratedResultsModal = ({
   generatedImages,
@@ -7,6 +9,7 @@ export const GeneratedResultsModal = ({
   onClose,
   onAddToCanvas,
   onDownload,
+  typography,
 }: {
   generatedImages: string[];
   generatedImagesMetadata?: { prompt?: string }[] | null;
@@ -14,13 +17,19 @@ export const GeneratedResultsModal = ({
   onClose: () => void;
   onAddToCanvas: (imageUrl: string) => void;
   onDownload: (imageUrl: string) => void;
-}) => (
+  /** 標準字：選一張直接延伸 */
+  typography?: { cfg: TypographyConfig; busy: boolean; classic?: boolean; board?: boolean; cellNames?: string[]; onAction: (a: TypographyResultAction) => void } | null;
+}) => {
+  const [picked, setPicked] = useState(0);
+  useEffect(() => { setPicked(0); }, [generatedImages]);
+  return (
   <div
-    className="fixed inset-0 z-[2000] flex items-center justify-center p-6"
+    // 要蓋過工作區域設定（z-5000）等浮動面板
+    className="fixed inset-0 z-[5500] flex items-center justify-center p-6"
     style={{ background: 'rgba(240,240,245,0.82)', backdropFilter: 'blur(12px)' }}
   >
     <div
-      className="relative flex flex-col"
+      className={`relative flex flex-col ${typography ? 'overflow-y-auto' : ''}`}
       style={{
         background: '#ffffff',
         border: '1px solid rgba(0,0,0,0.08)',
@@ -28,7 +37,7 @@ export const GeneratedResultsModal = ({
         borderRadius: '24px',
         padding: '2rem',
         width: '100%',
-        maxWidth: generatedImages.length === 1 ? 'min(80vw, 640px)' : '820px',
+        maxWidth: generatedImages.length === 1 ? 'min(80vw, 640px)' : typography && generatedImages.length === 4 ? '980px' : '820px',
         maxHeight: '90vh',
         animation: 'resultModalPop 0.35s cubic-bezier(0.16,1,0.3,1) forwards',
       }}
@@ -54,7 +63,7 @@ export const GeneratedResultsModal = ({
             <h2 className="text-xl font-semibold text-[#1D1D1F] tracking-tight">生成結果</h2>
             <span className="text-[10px] font-normal text-[#86868B] border border-black/10 px-1.5 py-px rounded">{generatedImages.length} 張</span>
           </div>
-          <p className="text-[11px] text-[#86868B] mt-0.5">選擇要加入畫布或下載的圖片</p>
+          <p className="text-[11px] text-[#86868B] mt-0.5">{typography && generatedImages.length > 1 ? '點一張選取，滑過可加入畫布或下載' : '選擇要加入畫布或下載的圖片'}</p>
         </div>
       </div>
 
@@ -68,7 +77,7 @@ export const GeneratedResultsModal = ({
       </button>
 
       {/* 圖片區域 */}
-      <div className={`overflow-y-auto ${generatedImages.length > 1 ? 'grid grid-cols-2 gap-4 items-start' : ''}`}>
+      <div className={`${typography ? 'shrink-0' : 'overflow-y-auto min-h-0'} p-1 ${generatedImages.length > 1 ? `grid ${typography && generatedImages.length === 4 ? 'grid-cols-4 gap-3' : 'grid-cols-2 gap-4'} auto-rows-max items-start` : ''}`}>
         {generatedImages.map((imgSrc, index) => {
           // 透明背景 Logo 已去背 → 用棋盤格底呈現透明區域
           const isTransparentResult = logoBgProcessedRef.current === generatedImages
@@ -76,9 +85,10 @@ export const GeneratedResultsModal = ({
           return (
           <div
             key={index}
-            className="result-img-card relative overflow-hidden bg-[#F0F0F0]"
+            className={`result-img-card relative overflow-hidden bg-[#F0F0F0] ${typography ? 'cursor-pointer' : ''}`}
+            onClick={typography ? () => setPicked(index) : undefined}
             style={{
-              boxShadow: '0 4px 16px rgba(0,0,0,0.1)',
+              boxShadow: typography && generatedImages.length > 1 && picked === index ? '0 0 0 3px #AF52DE, 0 4px 16px rgba(0,0,0,0.1)' : '0 4px 16px rgba(0,0,0,0.1)',
               borderRadius: '12px',
               ...(isTransparentResult ? {
                 backgroundImage: 'linear-gradient(45deg, #e2e2e6 25%, transparent 25%), linear-gradient(-45deg, #e2e2e6 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e2e6 75%), linear-gradient(-45deg, transparent 75%, #e2e2e6 75%)',
@@ -92,9 +102,14 @@ export const GeneratedResultsModal = ({
               src={imgSrc}
               alt={`Generated ${index + 1}`}
               className="w-full block"
-              style={{ height: 'auto', maxHeight: generatedImages.length === 1 ? '62vh' : '45vh', objectFit: 'contain', display: 'block' }}
+              style={{ height: 'auto', maxHeight: generatedImages.length === 1 ? (typography ? '46vh' : '62vh') : (typography ? '34vh' : '45vh'), objectFit: 'contain', display: 'block' }}
               referrerPolicy="no-referrer"
             />
+            {typography && generatedImages.length > 1 && (
+              <span className={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[11px] font-bold ${picked === index ? 'bg-[#AF52DE] text-white' : 'bg-white/90 text-[#475569]'}`}>
+                {resultLabel(index, generatedImages.length)}
+              </span>
+            )}
             {/* 懸停漸層遮罩 */}
             <div
               className="card-action-overlay absolute inset-0 flex flex-col justify-end p-4"
@@ -123,8 +138,13 @@ export const GeneratedResultsModal = ({
         })}
       </div>
 
+      {typography && (
+        <TypographyResultPicker cfg={typography.cfg} picked={picked} total={generatedImages.length} busy={typography.busy} classic={typography.classic} board={typography.board} cellNames={typography.cellNames} onAction={typography.onAction} />
+      )}
+
       {/* 底部提示：背景點擊已停用（避免尚未存圖就誤觸關閉），只能按右上角 × 關閉 */}
       <p className="text-center text-[11px] text-[#AEAEB2] mt-5">請先儲存需要的圖片，完成後按右上角 ✕ 關閉</p>
     </div>
   </div>
 );
+};

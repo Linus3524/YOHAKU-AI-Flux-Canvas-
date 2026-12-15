@@ -7,6 +7,15 @@
 """
 import json, os, re, sys
 
+# 名稱、分類、標籤、提示詞一律轉成繁體（台灣字形）顯示；縮圖上的簡體字不動。
+# 需要 opencc-python-reimplemented（pip install opencc-python-reimplemented）
+try:
+    from opencc import OpenCC
+    _cc = OpenCC('s2tw')
+    tw = _cc.convert
+except ImportError:
+    sys.exit('缺少 opencc：pip install opencc-python-reimplemented')
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA = os.path.expanduser('~/.gemini/config/skills/chinese-typography-prompt/data')
 OUT = os.path.join(ROOT, 'src/skills/typography/library.json')
@@ -17,9 +26,10 @@ FLAT_NO = re.compile(r'3D|3d|立体|C4D|渲染|玻璃|金属|质感|材质|光�
 
 def entry(eid, src, title, text, category, tags, prompt, thumb):
     prompt = re.sub(r'\s+', ' ', prompt or '').strip()
+    category = re.sub(r'^[A-Z]\.\s*', '', category or '')  # 「F. 實驗質感…」→「實驗質感…」
     return {
-        'id': eid, 'src': src, 'title': title or text or '', 'text': text or '',
-        'category': category or '', 'tags': tags or [], 'prompt': prompt,
+        'id': eid, 'src': src, 'title': tw(title or text or ''), 'text': tw(text or ''),
+        'category': tw(category), 'tags': [tw(t) for t in (tags or [])], 'prompt': tw(prompt),
         'plate': 'black' if BLACK.search(prompt) else 'white',
         'flat': not FLAT_NO.search(prompt),
         'thumb': thumb,

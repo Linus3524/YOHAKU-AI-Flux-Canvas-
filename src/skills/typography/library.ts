@@ -2,9 +2,9 @@
 //
 // 資料由 scripts/typography/build-library.py 產生成 library.json，前端延遲載入（不進主程式包）。
 // 每筆都可以直接當風格卡：原始提示詞當作風格參考，文案鎖、背景、反電腦字體規則照常由編譯器加上。
-// 「精選」存在 localStorage（與 docs/typography/dna-review.html 校正頁共用同一個 key）。
+// 面板收藏與校正頁的偏好紀錄分開保存。
 
-import type { TypographyStyle } from './styles';
+import { TYPOGRAPHY_CATEGORIES, type TypographyCategory, type TypographyStyle } from './styles';
 import { registerTypographyStyles } from './compiler';
 
 export interface LibraryEntry {
@@ -18,9 +18,47 @@ export interface LibraryEntry {
     plate: 'black' | 'white';
     flat: boolean;
     thumb: string;
+    /** 介面分類（和通用風格同一套），載入時由原始分類＋關鍵字推出 */
+    group: TypographyCategory;
 }
 
-export const LIBRARY_SOURCE_LABEL: Record<LibraryEntry['src'], string> = { liked: '我讚過的', sucai: '素材集市' };
+/** 原始 17 類（名稱長、彼此重疊）→ 介面上的 10 類 */
+const GROUP_BY_SOURCE: Record<string, TypographyCategory> = {
+    '卡通可愛・圓潤手繪與潮流趣味字': 'cute',
+    '現代幾何・抽象變形與品牌標準字': 'geometric',
+    '共享借代・筆畫連體抽象扁平字': 'geometric',
+    '現代創意與自由結構字': 'geometric',
+    '銳利稜角×流暢曲線＋幾何符號融入字': 'geometric',
+    '3D立體・自然物與特殊材質特效字': 'material3d',
+    '實驗質感・光影解構與立體特效字': 'material3d',
+    '毛筆書法・狂草水墨與碑帖體': 'calligraphy',
+    '書法飛白・復古拙趣與水墨體': 'calligraphy',
+    '潮流塗鴉・賽博機甲與遊戲特效字': 'cyber',
+    '潮流街頭・大小跳躍錯落派對字': 'cyber',
+    '現代文藝手寫與藝術簽名字': 'handwriting',
+    '現代手寫・連筆文藝與詩意字': 'handwriting',
+    '藝術簽名與個性連筆字': 'handwriting',
+    '國潮新中式・宋體與復古文藝字': 'serif',
+    '極簡高瘦・扁平矢量品牌標準字': 'brand',
+    '柔美曲線×銳利直線・動態傾斜現代字': 'brand',
+};
+/** 原始分類沒有復古、促銷：看提示詞關鍵字挑出來（書法除外） */
+const GROUP_KEYWORDS: Array<[TypographyCategory, RegExp]> = [
+    ['retro', /復古|复古|懷舊|怀旧|港風|港风|民國|民国|老上海|年代感|霓虹燈牌|vintage/i],
+    ['promo', /促銷|促销|電商|电商|大促|爆款|折扣|雙十一|双十一|618|狂歡|狂欢|搶購|抢购/],
+];
+function libraryGroup(category: string, prompt: string, title: string): TypographyCategory {
+    const base = GROUP_BY_SOURCE[category] ?? 'geometric';
+    if (base === 'calligraphy') return base;
+    for (const [g, re] of GROUP_KEYWORDS) if (re.test(prompt + title)) return g;
+    return base;
+}
+const GROUP_LABEL = new Map(TYPOGRAPHY_CATEGORIES.map(c => [c.id, c.label]));
+
+// 原始資料有部分卡片缺少作品標題，改以造型命名。
+const PLACEHOLDER_TITLES: Record<string, string> = {
+    S133: '立體燙金', S152: '流彩機甲', S153: '裝甲切割', S195: '派對彎折',
+};
 
 let cache: Promise<LibraryEntry[]> | null = null;
 
@@ -28,7 +66,14 @@ let cache: Promise<LibraryEntry[]> | null = null;
 export function loadTypographyLibrary(): Promise<LibraryEntry[]> {
     if (!cache) {
         cache = import('./library.json').then(m => {
-            const list = (m.default ?? m) as LibraryEntry[];
+            const raw = (m.default ?? m) as Omit<LibraryEntry, 'group'>[];
+            const list: LibraryEntry[] = raw.map(e => {
+                const group = libraryGroup(e.category, e.prompt, e.title);
+                // 這幾張圖本身也印有來源名稱，不展示或送作參考。
+                const title = PLACEHOLDER_TITLES[e.id];
+                if (title) return { ...e, title, text: '', thumb: '', group };
+                return { ...e, title: e.title || '灑脫手寫', group };
+            });
             registerTypographyStyles(list.map(libraryEntryToStyle));
             return list;
         });
@@ -52,43 +97,46 @@ export function cleanLibraryPrompt(p: string): string {
 }
 
 export function libraryEntryToStyle(e: LibraryEntry): TypographyStyle {
-    const ref = cleanLibraryPrompt(e.prompt);
+    const structure: string[] = [], finish: string[] = [];
+    for (const clause of cleanLibraryPrompt(e.prompt).split(/[，。]/).filter(Boolean)) {
+        if (/裝飾圖案|插圖|點綴圖|邊框/.test(clause)) continue;
+        const surface = /色|光澤|質感|紋理|漸層|陰影|材質|描邊|渲染|高光|光暈/.test(clause);
+        (surface ? finish : structure).push(clause);
+    }
+    const rules = structure.join('，') || '重新安排筆畫交接與部件比例，讓相鄰字的輪廓彼此嵌合';
+    const surface = finish.slice(0, 3).join('，');
     return {
         id: libraryStyleId(e),
         name: e.title || e.id,
-        desc: e.category,
-        category: 'brand',
+        desc: GROUP_LABEL.get(e.group) ?? '',
+        category: e.group,
         tier: 'stable',
         langs: ['zh-Hant', 'ja', 'en'],
         flat: e.flat,
         plate: e.plate,
-        seedZh: `以下是風格參考（其中的原始文字內容與背景描述一律忽略，改用本提示詞規定的文案與背景）：${ref}`,
-        skeleton: {
-            zh: '依照風格參考的字體骨架',
-            en: `Follow this Chinese style reference for the letterform design (ignore its original text content and background — use the text lock and background rules of this prompt instead): ${ref}`,
+        referenceThumb: e.thumb || undefined,
+        classicSource: cleanLibraryPrompt(e.prompt),
+        construction: {
+            zh: `依這些字形特徵重新造字，忽略範例文案與背景。${rules}。`,
+            en: `Rebuild the lettering using these structural cues in Chinese. Ignore sample text and background. ${rules}.`,
         },
-        strokeMods: { zh: '', en: '' },
+        finish: surface ? { zh: surface, en: `Surface treatment in Chinese: ${surface}` } : undefined,
     };
 }
 
-// ── 精選（♥）──
-const PICKS_KEY = 'yohaku-typo-picks-v1';
-const LEGACY_KEY = 'yohaku-dna-picks-v1'; // 校正頁第一版：只有讚過 73 筆，key 是數字
-
-export type PickMap = Record<string, 'y' | 'n'>;
+// 僅顯示使用者在面板主動加入的收藏。
+const PICKS_KEY = 'yohaku-typography-favorites-v1';
+export type PickMap = Record<string, 'y'>;
 
 export function readPicks(): PickMap {
     try {
-        const cur = JSON.parse(localStorage.getItem(PICKS_KEY) || '{}') as PickMap;
-        const legacy = JSON.parse(localStorage.getItem(LEGACY_KEY) || '{}') as Record<string, 'y' | 'n'>;
-        for (const [n, v] of Object.entries(legacy)) if (v && !cur[`L${n}`]) cur[`L${n}`] = v;
-        return cur;
+        return JSON.parse(localStorage.getItem(PICKS_KEY) || '{}') ?? {};
     } catch {
         return {};
     }
 }
 
-export function writePick(id: string, v: 'y' | 'n' | null): PickMap {
+export function writePick(id: string, v: 'y' | null): PickMap {
     const picks = readPicks();
     if (v) picks[id] = v; else delete picks[id];
     localStorage.setItem(PICKS_KEY, JSON.stringify(picks));
@@ -107,7 +155,7 @@ export function searchLibrary(list: LibraryEntry[], query: string): LibraryEntry
     if (!q) return list;
     const terms = q.split(/\s+/).filter(Boolean).map(t => [t, toSimplified(t)]);
     return list.filter(e => {
-        const hay = `${e.title} ${e.text} ${e.category} ${e.tags.join(' ')} ${e.prompt}`.toLowerCase();
+        const hay = `${e.title} ${e.text} ${GROUP_LABEL.get(e.group) ?? ''} ${e.tags.join(' ')} ${e.prompt}`.toLowerCase();
         return terms.every(([t, s]) => hay.includes(t) || hay.includes(s));
     });
 }

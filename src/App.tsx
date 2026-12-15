@@ -15,7 +15,7 @@ import { InfiniteCanvas, CanvasApi } from './components/InfiniteCanvas';
 import { ContextMenu } from './components/ContextMenu';
 import { resizeNoteToContent } from './utils/noteSizing';
 import { StylePasteModal } from './components/StylePasteModal';
-import { DesignMasterPanel } from './components/DesignMasterPanel';
+import { DesignMasterPanel, type DesignMasterPersistState } from './components/DesignMasterPanel';
 import { DrawingModal } from './components/DrawingModal';
 import { ImageEditModal } from './components/ImageEditModal';
 import { CrossPlatformModal } from './components/CrossPlatformModal';
@@ -36,7 +36,12 @@ import { ShapePropertyPanel } from './components/ShapePropertyPanel';
 import { ArrowPropertyPanel } from './components/ArrowPropertyPanel';
 import { FloatingAssistant } from './components/FloatingAssistant'; 
 import { VALID_GEMINI_IMAGE_MODELS, DEFAULT_GEMINI_IMAGE_MODEL, GEMINI_IMAGE_MODEL } from './ai/geminiImageModels';
-import { LUMA_PLATE_ZH, LUMA_PLATE_EN } from './skills/typography/compiler';
+import { LUMA_PLATE_ZH, LUMA_PLATE_EN, aspectForTypography, compileProposalJobs, compileRefineJobs, persistableTypography, type TypographyConfig, type TypographyJob } from './skills/typography/compiler';
+import { classicStyles, compileClassicJobs, isClassicBoard } from './skills/typography/classic';
+import { applyProposal, planProposal } from './skills/typography/proposal';
+import { loadTypographyLibrary } from './skills/typography/library';
+import { atlasModelNativeAlpha } from './utils/atlasImage';
+import type { TypographyResultAction } from './components/TypographyResultPicker';
 import { lumaKeyToTransparent } from './utils/lumaKey';
 import { getActiveGeminiTextModel, geminiTextModelLabel, TEXT_MODEL_FALLBACK_EVENT, TEXT_MODEL_STORAGE_KEY } from './ai/geminiTextModels';
 import { ArtboardPanel, downloadArtboard, downloadMultipleArtboards, exportArtboardsAsPDF, exportArtboardAsImage, dataUrlBytes } from './features/artboard';
@@ -365,6 +370,7 @@ const App: React.FC = () => {
       handleLocalUpscale,
       handleLocalRemoveBackground,
       handleGenerate,
+      generateImageJobs,
       handleCrossPlatformAdapt,
       handleLogoBrandKit,
       handleExtendBrandKit,
@@ -1633,6 +1639,80 @@ const App: React.FC = () => {
     };
   }, [activeNodeGroupId, addImagesToCanvas, addText, getCenterOfViewport, pasteSelection, copySelection, selectedElementIds]);
 
+
+  // ── 標準字設計：一次 4 款＋在結果視窗拿選中的那張延伸 ──
+  const [typoSession, setTypoSession] = useState<{ noteId: string; cfg: TypographyConfig; model: string; jobs: TypographyJob[]; board?: boolean } | null>(null);
+  const [typoPlanning, setTypoPlanning] = useState(false);
+  const runTypographyJobs = async (noteId: string, cfg: TypographyConfig, model: string, jobs: TypographyJob[], pickImage?: string, board = false) => {
+    const el = elements.find(e => e.id === noteId);
+    if (!el) { showToast('⚠️ 找不到原本的便利貼，請從設計大師重新開始'); return; }
+    setTypoSession({ noteId, cfg, model, jobs, board });
+    // 設定同步回便利貼（參考圖不存；「幫我想」的方向不覆蓋自己挑的風格）
+    const dmPrev = (designMasterStates[noteId] ?? (el as NoteElement | TextElement).designMaster) as DesignMasterPersistState | undefined;
+    const prevStyleIds: string[] = dmPrev?.configs?.typography?.styleIds ?? [];
+    const saved = persistableTypography(cfg.entry === 'manual' ? cfg : { ...cfg, styleIds: prevStyleIds });
+    setDesignMasterStates(prev => prev[noteId] ? { ...prev, [noteId]: { ...prev[noteId], configs: { ...prev[noteId].configs, typography: saved } } } : prev);
+    const dm = (el as NoteElement | TextElement).designMaster;
+    if (dm && (el.type === 'note' || el.type === 'text')) updateElements({ ...el, designMaster: { ...dm, configs: { ...dm.configs, typography: saved } } } as NoteElement | TextElement);
+    const isNb3 = model === 'nano-banana-3';
+    await generateImageJobs(
+      jobs.map(j => ({ prompt: j.prompt, refImage: j.ref === 'user' ? cfg.refImage : j.ref === 'pick' ? pickImage : j.styleRefUrl })),
+      {
+        model: isNb3 ? 'gemini' : model,
+        geminiModel: isNb3 ? GEMINI_IMAGE_MODEL.nb3 : undefined,
+        aspectRatio: aspectForTypography({ ...cfg, mode: board ? 'board2x2' : 'single' }),
+        imageSize: '2K',
+        transparent: cfg.background === 'transparent',
+        autoDebg: cfg.background === 'transparent' || !atlasModelNativeAlpha(model),
+      },
+    );
+  };
+  /** 設計大師按「生成 4 款」 */
+  const startTypography = async (noteId: string, cfg: TypographyConfig, model: string) => {
+    if ([...cfg.styleIds, ...(cfg.classicStyleIds ?? [])].some(id => id.startsWith('lib:'))) await loadTypographyLibrary().catch(() => {});
+    const nativeAlpha = model === 'nano-banana-3' || atlasModelNativeAlpha(model);
+    if (cfg.entry === 'single') {
+      await runTypographyJobs(noteId, cfg, model, compileClassicJobs(cfg, model, nativeAlpha), undefined, isClassicBoard(cfg));
+      return;
+    }
+    await runTypographyJobs(noteId, cfg, model, compileProposalJobs(cfg, model, nativeAlpha));
+  };
+  const handleTypographyAction = async (a: TypographyResultAction) => {
+    if (!typoSession || isGenerating || typoPlanning) return;
+    const { noteId, model } = typoSession;
+    let cfg: TypographyConfig = { ...typoSession.cfg, ...(a.kind === 'tweak' ? a.patch : {}) };
+    const nativeAlpha = model === 'nano-banana-3' || atlasModelNativeAlpha(model);
+    const pick = a.kind === 'another' ? undefined : generatedImages?.[a.index];
+    // 選中的那張先放進畫布，免得被下一次結果蓋掉
+    if (pick) await addGeneratedImageToCanvas(pick);
+    setGeneratedImages(null);
+    if (a.kind === 'another' && cfg.entry === 'single') {
+      await runTypographyJobs(noteId, cfg, model, compileClassicJobs(cfg, model, nativeAlpha), undefined, isClassicBoard(cfg));
+      return;
+    }
+    if (a.kind === 'another') {
+      setTypoPlanning(true);
+      showToast('AI 正在想新的 4 個方向…');
+      try {
+        const plan = await planProposal(cfg, effectiveApiKey || '', cfg.proposal);
+        cfg = applyProposal(cfg, plan);
+      } finally {
+        setTypoPlanning(false);
+      }
+      await runTypographyJobs(noteId, cfg, model, compileProposalJobs(cfg, model, nativeAlpha));
+      return;
+    }
+    const cell = typoSession.board ? (a.cell ?? 0) : undefined;
+    const styleId = cell !== undefined
+      ? classicStyles(cfg)[cell]?.id ?? cfg.styleIds[0]
+      : typoSession.jobs.find(j => j.prompt === generatedImagesMetadata?.[a.index]?.prompt)?.styleId ?? cfg.styleIds[0];
+    const jobs = compileRefineJobs(cfg, model, nativeAlpha, a.kind, styleId, a.kind === 'tweak' ? a.changes : [], cell);
+    await runTypographyJobs(noteId, cfg, model, jobs, pick);
+  };
+  // 結果視窗裡的圖都是這次標準字生成的才顯示延伸列
+  const showTypographyPicker = !!typoSession && (generatedImages?.length ?? 0) > 0
+    && (generatedImagesMetadata ?? []).every(m => typoSession.jobs.some(j => j.prompt === m.prompt));
+
   return (
     <>
     <main
@@ -1969,6 +2049,7 @@ const App: React.FC = () => {
           onClose={() => setGeneratedImages(null)}
           onAddToCanvas={addGeneratedImageToCanvas}
           onDownload={downloadGeneratedImage}
+          typography={showTypographyPicker && typoSession ? { cfg: typoSession.cfg, busy: isGenerating || typoPlanning, classic: typoSession.cfg.entry === 'single', board: typoSession.board, cellNames: typoSession.board ? classicStyles(typoSession.cfg).map(st => st.name) : undefined, onAction: a => { void handleTypographyAction(a); } } : null}
         />
       )}
       
@@ -2224,6 +2305,7 @@ const App: React.FC = () => {
             apiKey={effectiveApiKey}
             showToast={showToast}
             onClose={() => setDesignMasterTargetId(null)}
+            onTypographyGenerate={(cfg, m) => { setDesignMasterTargetId(null); void startTypography(el.id, cfg, m); }}
             onGenerate={(prompt, count, model, autoRemoveBg, aspect, imageSizeOverride, refStyleIndex, refStyleScope, stickerDebgBorder, customSeed) => {
               setDesignMasterTargetId(null);
               // 設計大師的「Nano Banana 3」＝ Gemini 路徑＋指定生圖模型（不改全域設定）
@@ -2256,13 +2338,14 @@ const App: React.FC = () => {
                   : item
               ));
             } : undefined}
-            initialState={designMasterStates[el.id]}
+            initialState={designMasterStates[el.id] ?? (el as NoteElement | TextElement).designMaster as DesignMasterPersistState | undefined}
             onPersistState={(s) => {
               // 記住這張便利貼的設定（下次重複進入還原）
               setDesignMasterStates(prev => ({ ...prev, [el.id]: s }));
               // 同步：把便利貼提示詞改成設計大師內編輯後的內容（避免回畫布後提示詞消失）
-              if (el.type === 'note') updateElements({ ...(el as NoteElement), content: s.content });
-              else updateElements({ ...(el as TextElement), text: s.content });
+              // 設定也寫進元素本身，重新整理後還在
+              if (el.type === 'note') updateElements({ ...(el as NoteElement), content: s.content, designMaster: s });
+              else updateElements({ ...(el as TextElement), text: s.content, designMaster: s });
             }}
           />
         );

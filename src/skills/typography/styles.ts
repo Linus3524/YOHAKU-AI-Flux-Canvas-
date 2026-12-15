@@ -1,10 +1,4 @@
-// 標準字設計：風格卡（MVP 自寫版）
-//
-// 每張卡拆成「骨架」與「筆畫改造」兩段（中英各一份），由 compiler 依模型組裝。
-// 實測準則（2026-12，Qwen 3.0 Pro／Seedream 5.5）：
-//  - 具體的「哪個筆畫換成什麼／怎麼切」做得到 → tier: 'stable'
-//  - 抽象的結構手法（字與字共用筆畫、連筆成一體）常退回現成字體 → tier: 'experimental'
-
+// 標準字設計：造字規則與外觀分開，讓編譯器優先描述字形。
 import type { TypographyLang } from './glyphLock';
 
 export type TypographyCategory =
@@ -13,16 +7,21 @@ export type TypographyCategory =
 
 export const TYPOGRAPHY_CATEGORIES: Array<{ id: TypographyCategory; label: string }> = [
     { id: 'brand', label: '品牌極簡' },
-    { id: 'geometric', label: '幾何重構' },
+    { id: 'geometric', label: '幾何・創意結構' },
     { id: 'serif', label: '宋明朝・新中式' },
     { id: 'calligraphy', label: '書法水墨' },
-    { id: 'handwriting', label: '手寫連筆' },
+    { id: 'handwriting', label: '手寫・簽名' },
     { id: 'cute', label: '圓潤可愛' },
-    { id: 'material3d', label: '3D 材質' },
-    { id: 'cyber', label: '賽博機甲' },
+    { id: 'material3d', label: '3D・材質特效' },
+    { id: 'cyber', label: '潮流・賽博・塗鴉' },
     { id: 'retro', label: '復古懷舊' },
     { id: 'promo', label: '電商促銷' },
 ];
+
+/** 通用風格的範例圖（scripts 生成後放在 public/typography/thumbs/generic/） */
+export type SampleVersion = 'A' | 'B';
+export const genericThumbUrl = (id: string, version: SampleVersion = 'A') =>
+    `/typography/thumbs/${version === 'B' ? 'generic-b' : 'generic'}/${id}.webp`;
 
 /** 輸出底色：透明（預設，原生透明或亮度反混合）／保留純白底／保留純黑底 */
 export type TypographyBackground = 'transparent' | 'white' | 'black';
@@ -43,192 +42,281 @@ export interface TypographyStyle {
     category: TypographyCategory;
     tier: 'stable' | 'experimental';
     langs: TypographyLang[];
-    skeleton: Localized;        // 字體骨架層
-    strokeMods: Localized;      // 筆畫改造層（具體指令）
-    effects?: Localized;        // 材質光影層（平面風格留空）
+    sampleText?: string;        // 縮圖範例，不帶進正式生成
+    construction: Localized;    // 重組筆畫、部件、字間連結與留白
+    finish?: Localized;         // 表面、描邊與材質
     flat: boolean;              // 純平面、適合轉向量
     plate: 'black' | 'white';   // 模型不支援原生透明時，先畫在哪種純色底上再反混合
     usesMotif?: boolean;        // 會把「意象」替換進筆畫
-    /** 個人審美 DNA 卡（來自即夢讚過 73 筆的分類 A–H） */
+    referenceThumb?: string;    // 可供造字參考的縮圖
+    classicSource?: string;     // 風格庫原始提示詞（已清理），給「指定一款」原句沿用
     dna?: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H';
-    /** 實測擅長這個手法的模型；選到其他模型時介面會提醒 */
-    bestModels?: TypographyModelFamily[];
-    /** 讚過的原句（簡體原文）：Seedream／Qwen 直接用，比改寫有效 */
-    seedZh?: string;
 }
 
 const ALL: TypographyLang[] = ['zh-Hant', 'ja', 'en'];
 const CJK: TypographyLang[] = ['zh-Hant', 'ja'];
 
-export const TYPOGRAPHY_STYLES: TypographyStyle[] = [
+export const TYPOGRAPHY_STYLES: (TypographyStyle & { sampleText: string })[] = [
     // ── 品牌極簡 ──
     {
-        id: 'minimal-sans', name: '極簡無襯線', desc: '更瘦更輕的無襯線，字距拉開、大量留白',
+        id: 'minimal-sans', name: '極簡無襯線', desc: '橫畫隔空相接，開口沿同一條軸線對齊',
+        sampleText: '白晝',
         category: 'brand', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        skeleton: { zh: '比現代黑體更瘦更輕的極簡無襯線骨架，字形方正，重心穩定', en: 'an ultra-light minimal sans-serif skeleton, thinner than standard gothic, square and stable proportions' },
-        strokeMods: { zh: '筆畫粗細完全一致，刻意拉開字距，轉角俐落，去掉所有多餘筆鋒，呈現大量留白的簡淨感', en: 'perfectly uniform stroke weight, generous tracking, crisp corners, all decorative stroke terminals removed, airy and clean' },
+        construction: {
+            zh: '用等寬細線畫出舒展的無襯線字標。橫畫平直，豎畫修長，點壓成短橫，撇捺各取一條斜線，鉤縮成短折。保留封閉部件的完整外框與內橫，密集部件稍往上收。讓兩字相鄰的橫畫隔空呼應，只在伸出字框的末端留一個筆寬的斷口。',
+            en: 'Open the upper right corner of enclosures. Suspend short bars between long fine stems. Flatten dots into dashes, straighten diagonals and reduce hooks to elbows. Lift dense crossbars to expose a tall lower counter. Extend neighbouring middle bars towards each other, stopping one stroke width apart on a common axis.',
+        },
     },
     {
-        id: 'cut-corner', name: '切角粗黑', desc: '粗黑體＋統一角度切角，硬朗現代',
+        id: 'cut-corner', name: '切角粗黑', desc: '斜切粗筆，兩字凹凸咬合成燕尾榫',
+        sampleText: '鋒面',
         category: 'brand', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        skeleton: { zh: '粗壯方正的黑體骨架，字面飽滿', en: 'a heavy, square, full-bodied gothic skeleton' },
-        strokeMods: { zh: '所有筆畫的轉角與末端統一做 45 度切角，橫豎粗細一致，字距緊湊，形成硬朗現代的品牌字塊', en: 'every corner and stroke end is cut at a consistent 45-degree chamfer, uniform weight, tight spacing, forming a solid modern brand block' },
+        construction: {
+            zh: '橫畫削去右上角，粗豎削去左下角，轉折內外都切成四十五度。點改成菱塊，撇捺改成寬斜板，鉤反折成三角。把密集部件壓成一組平行槽，前字橫端凸出的楔形嵌入後字豎側的凹口，接縫等寬。',
+            en: 'Chamfer the upper right of bars and lower left of heavy stems at 45 degrees, inside and outside every corner. Build dots as diamonds, diagonals as slabs and hooks as folded triangles. Compress dense components into parallel slots. Dovetail a projecting crossbar into a matching notch in the next stem with an even hairline gap.',
+        },
     },
     {
-        id: 'block-unit', name: '方塊字塊', desc: '字距極緊、整組字排成一個方塊',
+        id: 'block-unit', name: '方塊字塊', desc: '相鄰字共用豎牆，字內留白連成窄巷',
+        sampleText: '合而為一',
         category: 'brand', tier: 'experimental', langs: CJK, flat: true, plate: 'white',
-        skeleton: { zh: '超粗方正黑體，字距接近零', en: 'an extra-bold square gothic with near-zero spacing' },
-        strokeMods: { zh: '所有字的外輪廓對齊成一個緊密的方塊，相鄰字的橫畫延伸對齊、豎畫盡量共用，整組字讀起來像一個完整的 logo 字塊，而不是分開的單字', en: 'all characters align into one tight rectangular block; neighbouring horizontals extend and align, verticals are shared where possible, so the word reads as one compact logo unit rather than separate characters' },
+        construction: {
+            zh: '把整組字當成一整塊去雕。橫畫分層鋪滿、相鄰兩字只留一道共用豎牆。點做方榫，撇捺折成直角階差，鉤向內折回。把口框縮成窄窗，內部挖出等寬的連續空隙，外緣由筆畫本身拼齊。',
+            en: 'Carve one dense rectangular mass. Stack full horizontal slabs and give adjacent characters a single shared vertical wall. Square dots become pegs, diagonals become right-angle offsets, hooks fold inward. Compress box components into slit windows. Cut equal-width channels through the mass and align outer strokes to form its perimeter.',
+        },
     },
     // ── 幾何重構 ──
     {
-        id: 'geo-monoline', name: '幾何單線', desc: '等寬細線＋直線圓弧重構，現代乾淨',
+        id: 'geo-monoline', name: '幾何單線', desc: '直線與半圓相切，字間共用一段圓弧',
+        sampleText: '日月軌道',
         category: 'geometric', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        skeleton: { zh: '以等寬細線重構的幾何字形，只用直線、正圓弧與直角構成', en: 'a geometric monoline construction using only straight lines, true circular arcs and right angles' },
-        strokeMods: { zh: '筆畫寬度完全一致、末端圓頭，點畫改成正圓點，彎鉤改成四分之一圓弧，結構清晰透氣', en: 'perfectly even stroke width with round caps, dots become perfect circles, hooks become quarter arcs, open and airy structure' },
+        construction: {
+            zh: '只用等寬直線與同半徑圓弧。橫豎相切轉彎，點縮成實圓，撇捺分拆為相向的半圓，鉤繞四分之一圈。將方框拉成兩端半圓的長孔，讓前字右弧兼作後字左弧，切點旁留一道窄口。',
+            en: 'Construct with monolines tangent to circles of one radius. Turn horizontal bars into stems along arcs. Make dots discs, diagonals opposing semicircles and hooks quarter turns. Stretch boxes into capsule counters. A single arc serves both the right of one glyph and the left of the next. Break the line beside the tangent point.',
+        },
     },
     {
-        id: 'motif-swap', name: '意象筆畫替換', desc: '把部首或點畫換成意象圖形（實測最有識別性）',
+        id: 'motif-swap', name: '意象筆畫替換', desc: '把點與部首化成意象，讓圖形接續筆路',
+        sampleText: '山茶花',
         category: 'geometric', tier: 'stable', langs: CJK, flat: true, plate: 'white', usesMotif: true,
-        skeleton: { zh: '細線幾何骨架，筆畫寬度一致', en: 'a thin geometric monoline skeleton with even stroke width' },
-        strokeMods: { zh: '挑選 2–3 個合適的部件換成意象圖形：例如把「口」換成實心圓形意象、把點畫換成小圓點意象、把草字頭換成葉片形狀；替換後每個字仍清楚可讀，其餘筆畫保持乾淨幾何', en: 'replace 2–3 suitable components with motif shapes — e.g. a box radical becomes a solid round motif, dots become small motif circles, a grass radical becomes leaf shapes; every character stays clearly legible and the remaining strokes stay clean and geometric' },
+        construction: {
+            zh: '從文案提取一個意象，用它的輪廓取代一個點和一組短筆。橫畫循輪廓起伏，豎畫穿入輪廓，撇捺兩側展開，鉤順弧回折。簡化重複部首，讓同一段曲線跨入下一字，輪廓內留出原筆畫的空隙，字外不另加圖。',
+            en: 'Choose a single shape from the subject. Replace one dot and one compact component with its silhouette. Curve bars along its edge, run a stem into it, fan the diagonals and curl hooks back around it. Simplify repeated radicals. Let this contour flow into the next glyph and retain the original gaps inside it. Keep all imagery inside the lettering.',
+        },
     },
     {
-        id: 'negative-cut', name: '斷筆負空間', desc: '超粗字重＋斜切斷口，留白形成圖形',
+        id: 'negative-cut', name: '斷筆負空間', desc: '用貫穿字縫的斜切口刻出另一道筆畫',
+        sampleText: '光隙',
         category: 'geometric', tier: 'stable', langs: ALL, flat: true, plate: 'white', usesMotif: true,
-        skeleton: { zh: '超粗字重的方正骨架', en: 'an ultra-bold square skeleton' },
-        strokeMods: { zh: '在筆畫上做統一角度的斜切斷口，斷口留白；在較粗的筆畫內挖出小圓孔或意象形狀的負空間，形成第二層圖形', en: 'consistent diagonal cuts break the strokes with white gaps; small round or motif-shaped negative-space holes are cut into the thickest strokes as a second graphic layer' },
+        construction: {
+            zh: '將橫豎拓寬為厚板，轉折連成實塊，點化為斜楔，撇捺只保留外側輪廓，鉤削成缺口。相鄰部件併成同一塊，在兩字之間挖出連續斜縫，讓底色本身讀成貫穿兩字的一撇，中宮留通道。',
+            en: 'Fuse broad horizontal and vertical slabs at solid corners. Wedge the dots, keep only outer contours of diagonals and cut hooks as notches. Merge neighbouring components into one mass. Carve a continuous diagonal slot across the join so the exposed background itself reads as a falling stroke shared by two characters. Open the inner counters into this slot.',
+        },
     },
     {
-        id: 'inline', name: '內線字', desc: '粗筆畫中間走一條細白線',
+        id: 'inline', name: '內線字', desc: '雙軌轉彎，內側細縫穿過相鄰兩字',
+        sampleText: '環線',
         category: 'geometric', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        skeleton: { zh: '粗壯的圓角黑體骨架', en: 'a bold rounded gothic skeleton' },
-        strokeMods: { zh: '每一筆的中央都有一條連續的細白內線沿著筆畫走，內線寬度一致、轉角平順，像霓虹管或賽道', en: 'a single continuous thin white inline runs through the centre of every stroke, even width and smooth turns, like a neon tube or race track' },
+        construction: {
+            zh: '把橫豎拆成兩條平行粗軌，轉角用同心弧，點縮成小環，撇捺在交叉處一上一下，鉤繞回另一軌。把相鄰口框合成一段迴路，中央等寬細縫從前字末筆穿到後字首筆，在交會處只斷內軌。',
+            en: 'Split bars and stems into parallel tracks around a narrow open channel. Use concentric bends, ring dots, over-under diagonals and hooks returning on the opposite track. Merge neighbouring boxes into a circuit. Run the channel from one terminal into the next initial stroke. Interrupt only the inner track at crossings.',
+        },
     },
     {
-        id: 'pixel-grid', name: '像素格', desc: '用正方形像素拼出字形，8-bit 現代感',
-        category: 'geometric', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        skeleton: { zh: '以正方形像素網格構成的點陣字', en: 'a bitmap letterform built from a strict square pixel grid' },
-        strokeMods: { zh: '所有筆畫由等大的正方形像素拼成，斜筆畫用階梯表現，像素之間沒有縫隙也不畫格線', en: 'every stroke is assembled from equal square pixels, diagonals rendered as stair steps, no gaps between pixels and no grid lines drawn' },
+        id: 'pixel-grid', name: '像素格', desc: '點縮成單格，階梯撇捺共用一排像素',
+        sampleText: '像素冒險',
+        // 對照實驗中，帶圖保留了階梯斜筆與跨字共用的像素列。
+        referenceThumb: genericThumbUrl('pixel-grid'),
+        category: 'geometric', tier: 'stable', langs: ALL, flat: true, plate: 'black',
+        construction: {
+            zh: '用約七乘七的粗格逐格造字。橫豎拼成整列方塊，折角不倒圓，點只佔一格，撇捺走四十五度階梯，鉤回折一格。口框壓到最小，複雜部件縮成幾組方塊。兩字共用一整排像素作橫畫，在交接處刻意挖空一兩格。',
+            en: 'Build each glyph cell by cell on a coarse grid of roughly 7 by 7. Bars and stems are rows of squares with hard corners, dots one cell, diagonals 45-degree stair steps, hooks one cell back. Minimise boxes and reduce dense components to clusters. Share an entire horizontal pixel row between two characters. Punch one or two cells out at their junction.',
+        },
+        finish: { zh: '金黃單色。', en: 'Solid golden yellow.' },
     },
     // ── 宋明朝 ──
     {
-        id: 'mincho-dot', name: '明朝重構', desc: '高對比明朝，襯線改圓點、撇末收水滴',
+        id: 'mincho-dot', name: '明朝重構', desc: '細橫與厚豎交錯，弧形長捺托住鄰字',
+        sampleText: '花樣年華',
         category: 'serif', tier: 'stable', langs: CJK, flat: true, plate: 'white',
-        skeleton: { zh: '高對比的明朝／宋體骨架，橫畫極細、豎畫極粗', en: 'a high-contrast Mincho/Song skeleton with hairline horizontals and heavy verticals' },
-        strokeMods: { zh: '把橫畫末端的三角形襯線全部改成小圓點，撇畫末端捲成水滴形，字距緊湊，優雅又有現代感', en: 'all triangular serifs at horizontal ends become small round dots, left-falling strokes end in teardrop curls, tight spacing, elegant yet modern' },
+        construction: {
+            zh: '以電影片名美術字重新設計明朝體。橫畫如弦，豎筆飽滿，內側轉折收成細腰，外側帶銳角。將點化為短斜筆，只在一處鉤尾收成圓珠。壓低一組上部偏旁，撇捺一短一長，最長的一捺如絲帶向外舒展，從下一字下方輕輕托起。兩字曲線之間留出月牙形空隙，字面緊密、重心安定。',
+            en: 'Draw a cinematic high-contrast Mincho title. Taut fine bars meet broad sculpted stems with pinched inner joins and sharp outer edges. Tilt dots like short pen strokes. Reserve a single pearl terminal for one hook. Lower one crown radical. Pair a short falling stroke with a long tapered ribbon sweep cradling the next character from below. Preserve a crescent of open space between the curves. Keep a compact, balanced silhouette.',
+        },
+        finish: { zh: '深酒紅單色。', en: 'Deep burgundy ink.' },
     },
     {
-        id: 'hairline-song', name: '極細宋體', desc: '細如髮絲、高瘦、重心偏上的奢華感',
-        category: 'serif', tier: 'stable', langs: CJK, flat: true, plate: 'white',
-        skeleton: { zh: '高瘦的極細宋體骨架，字形縱向拉伸，中宮開放，重心偏上', en: 'a tall, condensed hairline Song skeleton, vertically stretched, open inner spaces, high centre of gravity' },
-        strokeMods: { zh: '筆畫細如髮絲，保留銳利的三角收筆，少數筆畫延伸成優雅的細長曲線，整體疏朗輕盈', en: 'hairline strokes with sharp triangular terminals, a few strokes extend into long elegant curves, overall light and spacious' },
+        id: 'hairline-song', name: '極細宋體', desc: '高瘦字身配細三角收筆，長弧穿入字間留白',
+        sampleText: '山川之間',
+        category: 'serif', tier: 'stable', langs: CJK, flat: true, plate: 'black',
+        construction: {
+            zh: '以詩集書名的節奏造字，字身修長，內部舒展。橫筆纖細平直，末端挑出小三角，細豎略粗於橫畫，點凝成梭形。轉折俐落，鉤細尖上揚。疏筆字收窄、密筆字略放寬，始終保留完整的框與內橫。撇捺順勢拉出一條極細且平緩的長弧，跨入相鄰字的下方留白，整組只延伸這一筆。',
+            en: 'Design tall, delicate Song lettering for a poetry collection. Use hairline bars tipped with minute triangular serifs, slightly stronger slender stems, spindle dots, precise corners and needle-like ascending hooks. Condense sparse forms and give dense components more width, preserving closed counters and their inner strokes intact. Draw a single shallow, tapering arc from a falling stroke into the open space beneath a neighbour. Keep every other terminal short and restrained.',
+        },
+        finish: { zh: '溫潤象牙白單色。', en: 'Warm ivory ink.' },
     },
     {
-        id: 'neo-chinese', name: '新中式印章', desc: '方正篆意字＋朱紅小方印',
+        id: 'neo-chinese', name: '新中式印章', desc: '方折篆線迴繞，共用邊界圍出迷宮',
+        sampleText: '山水印',
         category: 'serif', tier: 'stable', langs: CJK, flat: true, plate: 'white',
-        skeleton: { zh: '帶有篆書意味的方正結構，筆畫粗細均勻', en: 'a square structure with seal-script flavour and even stroke weight' },
-        strokeMods: { zh: '轉折改成方折、弧線拉直，字形填滿方格；右下角搭配一枚朱紅色小方印，整體現代而有東方韻味', en: 'turns become square folds, curves are straightened, each character fills its square cell; a small vermilion square seal sits at the lower right, modern with an Eastern feel' },
+        construction: {
+            zh: '將橫豎排成等寬篆線，所有彎折改為直角迴繞，點做短豎，撇捺折成相向的階梯，鉤迴轉兩次。將重複部件套疊成回字結構，相鄰字共用一道邊，留下貫通內外的等寬空道，外形由文字自然圍合。',
+            en: 'Wind horizontal and vertical bands into a rectilinear seal. Use short stems for dots, opposing staircases for diagonals and double turns for hooks. Nest repeated components concentrically. Give neighbours one common boundary. Cut a uniform maze-like passage from centre to edge. Let the strokes form the perimeter themselves.',
+        },
+        finish: { zh: '朱紅平塗。', en: 'Flat vermilion.' },
     },
     // ── 書法 ──
     {
-        id: 'brush-run', name: '行草毛筆', desc: '逆鋒起筆、飛白枯筆，黑底白字最適合',
+        id: 'brush-run', name: '行草毛筆', desc: '逆鋒壓入，撇捺提成跨字牽絲',
+        sampleText: '山海經',
         category: 'calligraphy', tier: 'stable', langs: CJK, flat: false, plate: 'black',
-        skeleton: { zh: '行草毛筆書法骨架，大小錯落', en: 'a running-cursive brush calligraphy skeleton with varied character sizes' },
-        strokeMods: { zh: '逆鋒起筆、中鋒側鋒交替，起筆粗重收筆細尖，相鄰筆畫自然連筆，筆畫尾端帶枯筆與飛白，飛白紋理只在筆畫內局部出現', en: 'reverse-tip entries, alternating centre and side brush, heavy starts and sharp tapered ends, natural ligatures between strokes, dry-brush flying-white texture only inside the strokes' },
+        construction: {
+            zh: '逆鋒頓入，橫畫側掃，豎畫下壓後突然提起。點接成兩次短頓，撇捺一收一放，轉折絞鋒，鉤甩出牽絲接下一字。把密集偏旁縮成一節連寫，主筆向外撐開，留一大塊不對稱空白。',
+            en: 'Reverse the brush on entry. Sweep bars sideways, press stems down and lift abruptly. Pair dots as two pulses. Contract one diagonal and release the other. Twist at bends and whip a fine hook into the next initial stroke. Condense dense radicals into one running gesture and thrust the main stroke out around a large asymmetric void.',
+        },
+        finish: { zh: '僅筆腹帶枯墨飛白。', en: 'Dry brush streaks confined to the stroke interiors.' },
     },
     {
-        id: 'brush-modern', name: '現代筆刷', desc: '粗筆刷手寫，有速度感的潮流書寫',
+        id: 'brush-modern', name: '現代筆刷', desc: '斜掃寬橫，收筆像撕開的長鋒',
+        sampleText: '破浪',
         category: 'calligraphy', tier: 'stable', langs: ALL, flat: false, plate: 'white',
-        skeleton: { zh: '粗筆刷手寫骨架，向右上傾斜', en: 'a bold brush-pen hand-lettered skeleton slanting up to the right' },
-        strokeMods: { zh: '筆畫有明顯速度感與粗細變化，收筆甩出細長拖尾，邊緣保留少量乾筆質感但輪廓清楚', en: 'strokes show speed and strong thick-thin variation, finishing strokes flick into long thin tails, slight dry-brush edges but clean silhouettes' },
+        construction: {
+            zh: '以扁刷斜向右上掃出寬橫，豎筆短促下砍。點化成刷角壓痕，撇捺拉出急尖拖尾，折處錯開半筆，鉤向上反彈。重疊部件併成一束，留出三角形裂口。讓最長的捺托住下一字的底部。',
+            en: 'Drive a flat brush uphill for broad bars, then chop down for short stems. Stamp dots with the brush corner. Whip diagonals to split tips, offset elbows by half a stroke and rebound hooks upward. Combine overlapping parts into a bundle cut by triangular gaps. Carry the longest sweep beneath the next glyph.',
+        },
+        finish: { zh: '筆緣局部留刷痕。', en: 'Sparse bristle traces on the edges.' },
     },
     // ── 手寫 ──
     {
-        id: 'signature', name: '簽名連筆', desc: '整組字一筆連成，像個人簽名',
+        id: 'signature', name: '簽名連筆', desc: '末筆回繞接起筆，字腹留出長環',
+        sampleText: '林之夏',
         category: 'handwriting', tier: 'experimental', langs: ALL, flat: true, plate: 'white',
-        skeleton: { zh: '流暢的草寫連筆骨架', en: 'a fluid cursive connected-script skeleton' },
-        strokeMods: { zh: '字與字之間用流暢的曲線筆跡連接，像一筆寫完的簽名，筆畫粗細一致，仍要能讀出每個字', en: 'characters are joined by flowing curved pen strokes like a single-stroke signature, even line weight, each character still readable' },
+        construction: {
+            zh: '從高挑的首豎起筆，橫畫順勢寫成細牽線，點以短頓帶過。撇捺交錯成狹長的環，折角轉腕不停，鉤回繞成下一字的起筆。連續小部件縮成起伏曲線，放大首尾，讓字腹的環透出底色。',
+            en: 'Begin with a tall upstroke. Pull bars into fine threads and register dots as brief pauses. Cross the diagonals into elongated loops, roll through corners and return each hook into the next initial. Reduce small repeated components to ripples. Enlarge first and last gestures and keep the central loops open like a fast personal signature.',
+        },
     },
     {
-        id: 'marker-hand', name: '手寫麥克筆', desc: '圓頭麥克筆手寫，親切輕鬆',
+        id: 'marker-hand', name: '手寫麥克筆', desc: '短橫有高低，歪斜口框露出一角',
+        sampleText: '放學見',
         category: 'handwriting', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        skeleton: { zh: '圓頭麥克筆手寫骨架，字形略有大小與高低起伏', en: 'a round-tip marker handwriting skeleton with slight size and baseline bounce' },
-        strokeMods: { zh: '筆畫粗細一致、末端圓潤，帶一點手寫的不完美但整體平衡，點畫可以改成小愛心或小星星', en: 'even stroke weight with rounded ends, a touch of handwritten imperfection but balanced overall; dots may become tiny hearts or stars' },
+        construction: {
+            zh: '圓頭筆畫出高低不同的短橫，豎筆故意外八。點用筆尖頓成扁豆形，撇捺一短一長，鉤往內彈，轉折圓鈍。把口框壓成歪四邊形，右下角不封口。前字伸出的橫畫鑽入後字抬起的部首下方。',
+            en: 'Draw uneven short bars with a broad round marker. Splay stems outward and press dots into ovals. Pair short and long diagonals, spring hooks inward and soften elbows. Squash boxes into skew quadrilaterals open at the lower right. Slip one long crossbar below the lifted radical of the next character.',
+        },
     },
     // ── 圓潤可愛 ──
     {
-        id: 'rounded-pop', name: '圓體普普', desc: '粗圓體、軟角、活潑撞色',
+        id: 'rounded-pop', name: '圓體普普', desc: '上下錯位咬合，胖弧捲圈接進下一字',
+        sampleText: '軟糖派對',
         category: 'cute', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        skeleton: { zh: '粗壯圓潤的圓體骨架，字形略寬', en: 'a heavy, rounded, slightly wide round-gothic skeleton' },
-        strokeMods: { zh: '所有轉角都是大圓角，筆畫末端圓頭，字與字之間可以上下錯落，活潑有彈性', en: 'every corner is a large radius, round stroke ends, characters may bounce up and down, playful and springy' },
+        construction: {
+            zh: '把整組字揉成一團，讓上方凸出的筆畫嵌進下方凹口。橫畫鼓成厚拱，豎畫腰細腳胖，點壓成短胖彎豆，撇捺像兩瓣向外撐。轉折一律大圓彎，鉤向內捲一整圈，中央挖出清楚圓孔。把口框揉成橢圓，上一字的捲尾不停筆接入下一字，大小交錯。',
+            en: 'Pack the word into a bouncy cluster. Nest bulges into recesses above and below. Bow chunky bars upward, pinch stems at the waist and swell their feet. Bend dots into fat beans and spread diagonals like paired lobes. Roll broad bends into full inward spirals with open round holes. Squash boxes into ovals. Carry a spiral tail straight into the next character in one unbroken gesture. Alternate large and small forms.',
+        },
+        finish: { zh: '深藍單色。', en: 'Solid deep blue.' },
     },
     {
-        id: 'bubble-cartoon', name: '膨脹卡通', desc: '圓滾膨脹、厚描邊的卡通字',
+        id: 'bubble-cartoon', name: '膨脹卡通', desc: '筆端膨成圓瓣，字縫擠出月牙缺口',
+        sampleText: '泡泡星球',
         category: 'cute', tier: 'stable', langs: ALL, flat: true, plate: 'white', usesMotif: true,
-        skeleton: { zh: '圓滾膨脹的卡通手寫骨架', en: 'a puffy, inflated cartoon lettering skeleton' },
-        strokeMods: { zh: '筆畫像氣球一樣鼓起、末端圓胖，外圍一圈粗描邊，字邊點綴一兩個小意象插圖', en: 'strokes puff up like balloons with chubby ends, a thick outer outline, one or two tiny motif doodles beside the letters' },
+        construction: {
+            zh: '把橫豎吹成兩端肥大的短囊，轉折處向外鼓。點作圓球，撇捺做梨形，鉤往內摺成軟瓣。把小口框縮為橢圓孔，相鄰兩字像泡泡互擠，共用一條彎曲的接面，接面兩端各留一道月牙空隙。',
+            en: 'Inflate bars and stems into short capsules swollen at both ends. Bulge the bends. Make dots balls, diagonals pear shapes and hooks folded lobes. Reduce small boxes to oval holes. Press two neighbouring forms together like bubbles sharing a curved side and pinch crescent gaps at both ends of the join.',
+        },
+        finish: { zh: '單層粗描邊。', en: 'One heavy outline.' },
     },
     // ── 3D 材質（非平面）──
     {
-        id: 'jelly-3d', name: '3D 果凍玻璃', desc: '半透明果凍質感立體字（不適合轉向量）',
+        id: 'jelly-3d', name: '3D 果凍玻璃', desc: '圓柱交融，鉤向內凹成水滴孔',
+        sampleText: '水晶糖',
         category: 'material3d', tier: 'stable', langs: ALL, flat: false, plate: 'black',
-        skeleton: { zh: '圓潤飽滿的膨脹骨架', en: 'a full, rounded, inflated skeleton' },
-        strokeMods: { zh: '筆畫本身是立體雕塑造型，而不是平面字貼材質', en: 'the strokes themselves are sculpted 3D forms, not flat text with a texture applied' },
-        effects: { zh: '正面為半透明果凍玻璃材質，內部有柔和折射與氣泡，邊緣有細亮高光，適度立體擠出與倒角，柔和附著光影，表面平滑無雜點', en: 'translucent jelly-glass material with soft internal refraction and tiny bubbles, thin bright rim highlights, moderate extrusion and bevel, soft contact lighting, perfectly smooth surface without noise' },
+        construction: {
+            zh: '將橫畫塑成扁圓柱，豎畫沉成下寬的水柱。點收成水珠，撇捺拉成水滴，轉角自然融接，鉤向內彎圍出水滴孔。把細碎部件匯成短枝，讓相鄰字在腰部相接，接點上下各留弧形凹槽。',
+            en: 'Sculpt bars as flattened cylinders and stems as bottom-heavy columns. Bead the dots, draw diagonals into drops, melt corners together and curl hooks around teardrop holes. Gather small components into short branches. Fuse neighbours at the waist with curved hollows above and below the bridge.',
+        },
+        finish: { zh: '半透明立體果凍玻璃，內部柔和折射，圓邊細亮高光。', en: 'Translucent 3D jelly glass with soft refraction and fine bright bevels.' },
     },
     {
-        id: 'inflated-3d', name: '3D 充氣', desc: '亮面充氣塑膠字（不適合轉向量）',
+        id: 'inflated-3d', name: '3D 充氣', desc: '寬窄氣囊交疊，折處收腰再鼓起',
+        sampleText: '歡樂氣球',
         category: 'material3d', tier: 'stable', langs: ALL, flat: false, plate: 'white',
-        skeleton: { zh: '粗圓的膨脹骨架', en: 'a bold, rounded inflated skeleton' },
-        strokeMods: { zh: '筆畫像充氣塑膠一樣鼓起，接縫處自然內凹', en: 'strokes puff up like inflatable plastic, seams naturally pinched inward' },
-        effects: { zh: '亮面塑膠質感，柔和漸層與大片光澤高光，輕微陰影，乾淨無雜點', en: 'glossy plastic finish, soft gradient shading and large specular highlights, subtle shadow, clean and noise-free' },
+        construction: {
+            zh: '把橫畫分成短氣囊，豎畫拉成長氣囊，轉折處束緊再鼓起。點做小球，撇捺扭成彎錐，鉤翻回壓在主幹上。把重複短筆併成波浪狀一節，前字擠入後字的凹處，接縫內陷，字腹保留通孔。',
+            en: 'Build short horizontal chambers and long vertical ones. Cinch each bend before it swells again. Round dots into balls, twist diagonals into curved cones and fold hooks over the stem. Group repeated marks into one scalloped segment. Wedge one letter into its neighbour with pinched seams and clear through-holes.',
+        },
+        finish: { zh: '立體亮面充氣塑膠，柔和漸層與寬幅高光。', en: 'Glossy inflated 3D vinyl with soft gradients and broad highlights.' },
     },
     {
-        id: 'neon-glow', name: '霓虹燈管', desc: '單線燈管發光字，黑底最適合',
+        id: 'neon-glow', name: '霓虹燈管', desc: '彎管跨字串接，交叉處錯開斷口',
+        sampleText: '深夜食堂',
         category: 'material3d', tier: 'stable', langs: ALL, flat: false, plate: 'black',
-        skeleton: { zh: '等寬單線燈管骨架，轉角圓順', en: 'an even monoline neon-tube skeleton with smooth rounded turns' },
-        strokeMods: { zh: '每一筆都是一根連續的燈管，燈管之間保留斷點，像真的霓虹招牌', en: 'each stroke is one continuous tube with small breaks between tubes, like a real neon sign' },
-        effects: { zh: '燈管發出明亮的色光，外圍有柔和光暈，光暈只在字的周圍，不擴散到整個畫面', en: 'tubes glow brightly with a soft halo that stays close to the letters and does not wash over the whole image' },
+        construction: {
+            zh: '一條燈管沿橫畫繞入豎畫，轉角留足彎折半徑。點折成短弧，撇捺各走一道長彎，鉤迴繞成窄髮夾。重複橫畫改成來回蛇行，上一字管尾延伸成下一字的起點。交叉處只斷下層管，留等寬暗縫。',
+            en: 'Bend a tube from bar to stem with generous radii. Curve dots into short arcs, diagonals into long bows and hooks into narrow hairpins. Route stacked bars as a single serpentine path. Run the tube end into the next initial. At crossings interrupt only the lower tube with an even dark air gap.',
+        },
+        finish: { zh: '明亮霓虹玻璃管，柔光緊貼管壁。', en: 'Luminous neon glass with a soft halo close to the tube.' },
     },
     // ── 賽博機甲 ──
     {
-        id: 'mecha-sharp', name: '機甲尖銳', desc: '大塊幾何＋白色切口＋三角收筆',
+        id: 'mecha-sharp', name: '機甲尖銳', desc: '懸挑長橫插入鄰字，轉角錯開露出狹縫',
+        sampleText: '鋼翼',
         category: 'cyber', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        skeleton: { zh: '大塊黑色幾何結構的尖銳骨架', en: 'a sharp skeleton made of large solid geometric blocks' },
-        strokeMods: { zh: '筆畫內部用白色負空間切割出細長切口，加入向右延伸的超長橫筆、銳利三角收筆、斜向連接與局部懸挑結構，冷峻精準有未來感', en: 'thin white negative-space slits cut inside the strokes, an extra-long horizontal extending to the right, sharp triangular terminals, diagonal connectors and cantilevered parts — cold, precise and futuristic' },
+        construction: {
+            zh: '將橫畫拉成前端尖銳的懸臂，豎畫切成兩段錯位的甲片。點化成三角，撇捺展成折翼，鉤反切成倒齒，折角削尖。將密集部件組成斜向疊片，讓前字長橫穿入後字的槽口，上下露出狹長斜縫。',
+            en: 'Cantilever a pointed bar far beyond its stem. Split stems into offset plates. Cut dots as triangles, fold diagonals into wings, reverse hooks into teeth and sharpen the bends. Stack dense components as slanted plates. Insert the overhanging bar into the next slot, leaving thin slits on both sides.',
+        },
     },
     {
-        id: 'circuit', name: '電路線路', desc: '筆畫延伸成電路走線與節點',
+        id: 'circuit', name: '電路線路', desc: '折線繞過交點，筆端接成中空節點',
+        sampleText: '電流迴路',
         category: 'cyber', tier: 'stable', langs: ALL, flat: true, plate: 'black',
-        skeleton: { zh: '等寬直角的線性骨架', en: 'an even, right-angled linear skeleton' },
-        strokeMods: { zh: '筆畫只走水平、垂直與 45 度，末端變成小圓形節點，少數筆畫延伸出去成為電路走線', en: 'strokes run only horizontal, vertical or at 45 degrees, ends become small round nodes, a few strokes extend outward as circuit traces' },
+        construction: {
+            zh: '以直角橫豎布線，轉角提前一格斜折，點挖成環形接點。撇捺只走四十五度，鉤折回平行支線。密集部件改為平行走線，交會處繞開一格，從前字末端引出兩股線匯入後字同一個空心節點。',
+            en: 'Route orthogonal bars and stems with one diagonal step before each bend. Use hollow terminals as dots, 45-degree diagonals and parallel return hooks. Rebuild dense components as parallel traces. Detour around crossings by one unit. Feed two traces from one terminal into a single open node on the next glyph.',
+        },
+        finish: { zh: '亮青單色。', en: 'Bright cyan.' },
     },
     // ── 復古 ──
     {
-        id: 'showa-retro', name: '昭和復古', desc: '橫畫拉長、圓潤捲角的懷舊招牌字',
+        id: 'showa-retro', name: '昭和復古', desc: '寬橫兩端上翹，捲尾兜住下一字',
+        sampleText: '喫茶時光',
         category: 'retro', tier: 'experimental', langs: CJK, flat: true, plate: 'white',
-        skeleton: { zh: '昭和時期招牌風格的粗圓骨架，字形略扁', en: 'a Showa-era signboard style bold rounded skeleton, slightly wide' },
-        strokeMods: { zh: '橫畫向外拉長延伸，部分筆畫末端捲成小圓圈，豎筆略帶弧度，有懷舊喫茶店招牌的味道', en: 'horizontals stretch outward, some stroke ends curl into small loops, verticals slightly curved, like a nostalgic Japanese kissaten sign' },
+        construction: {
+            zh: '把字面壓扁，橫畫兩端翹起，豎畫向內弓。點做橢圓，撇捺末端展寬，鉤翻成向外的渦卷，轉角內方外圓。將上下部件壓成窄腰，讓前字捲尾兜住後字底腳，兩者之間留一彎細縫。',
+            en: 'Squat the forms like hand-painted Showa shop lettering. Upturn both ends of broad bars and bow stems inward. Use oval dots, flared diagonals, outward spiral hooks and bends square inside but round outside. Pinch stacked parts together at the waist. Cradle the next foot in a curled terminal with a slender curved gap.',
+        },
+        finish: { zh: '磚紅平塗。', en: 'Flat brick red.' },
     },
     {
-        id: 'art-deco', name: '裝飾藝術', desc: '高瘦、平行線裝飾的 Art Deco 風',
+        id: 'art-deco', name: '裝飾藝術', desc: '三層階梯折角，雙豎夾出拱門',
+        sampleText: '銀河舞廳',
         category: 'retro', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        skeleton: { zh: '高瘦挺拔的幾何骨架，對稱感強', en: 'a tall, slender, strongly symmetrical geometric skeleton' },
-        strokeMods: { zh: '粗筆畫內加入兩到三條平行細線裝飾，轉角使用階梯狀與扇形元素，典雅復古', en: 'two or three parallel pinstripes decorate the thick strokes, stepped and fan-shaped details at corners, elegant and vintage' },
+        construction: {
+            zh: '拉高字身，細橫集中在上緣，粗豎一分為二。點做窄菱形，撇捺對稱展開，鉤折成三層階梯，轉折沿同心弧上升。方框改成高拱門，相鄰字共用一根雙線立柱，柱間等寬鏤空。',
+            en: 'Stretch the glyphs tall. Raise fine bars and split broad stems in two. Use narrow diamond dots, mirrored diagonals, three-step hooks and rising concentric bends. Rebuild box components as high archways. Let adjacent arches share one twin pillar with an even open slot between its uprights.',
+        },
     },
     // ── 電商促銷 ──
     {
-        id: 'promo-italic', name: '促銷斜體', desc: '超粗斜體＋速度線，大促標題',
+        id: 'promo-italic', name: '促銷斜體', desc: '楔形豎筆前傾，共用粗橫直衝箭形收筆',
+        sampleText: '年終大促',
         category: 'promo', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        skeleton: { zh: '超粗壓縮黑體骨架，整體向右傾斜，重心偏低', en: 'an ultra-bold condensed gothic skeleton slanted to the right with a low centre of gravity' },
-        strokeMods: { zh: '筆畫厚重飽滿，部分橫畫末端拉成速度線，轉角略帶圓角，強烈衝擊感', en: 'heavy, full strokes, some horizontal ends stretch into speed lines, slightly rounded corners, strong impact' },
+        construction: {
+            zh: '整組右傾十二度。粗橫連成一條跨字共用的速度帶，豎畫上寬下窄。點切成短斜塊，撇捺拉成直尖刺，鉤折成銳角，所有轉角與端點同向斜切。縮短內部橫畫，保留傾斜透氣孔，最後一字末筆往右衝出箭頭。',
+            en: 'Lean the forms twelve degrees forward. Fuse heavy bars into one shared horizontal speed band. Wedge stems wide at the top. Shear dots into short slabs, pull diagonals into spikes, snap hooks to acute angles and bevel bends and ends in the same direction. Shorten inner bars around slanted vents. Shoot the final stroke out to the right as an arrowhead.',
+        },
+        finish: { zh: '朱紅單色。', en: 'Solid scarlet.' },
     },
     {
-        id: 'sticker-outline', name: '貼紙厚描邊', desc: '雙層描邊、貼紙感的吸睛標題',
+        id: 'sticker-outline', name: '貼紙厚描邊', desc: '短橫翹起，字腳交疊成連續波浪',
+        sampleText: '限時開搶',
         category: 'promo', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        skeleton: { zh: '粗壯圓角黑體骨架', en: 'a bold rounded gothic skeleton' },
-        strokeMods: { zh: '字外圍有兩層平面描邊（內層主色、外層白色），像貼紙一樣，描邊寬度一致、轉角圓順', en: 'two flat outlines around the letters (inner in the main colour, outer in white) like a sticker, even outline width, smooth corners' },
+        construction: {
+            zh: '橫畫短而上翹，豎畫下端向外翻，點壓成胖三角，撇捺放大成不對稱圓腳。鉤繞成小耳，轉折處內凹。將上方部件縮小錯落堆疊，讓前後兩字的圓腳相扣成一條起伏的底邊，接點上方留小缺口。',
+            en: 'Kick short bars upward, flare stem bases and press dots into plump triangles. Enlarge diagonals into uneven round feet. Loop hooks into ears and pinch the bends. Shrink and stagger upper components. Interlock neighbouring feet into one scalloped lower edge with a notch above each join.',
+        },
+        finish: { zh: '緊貼外輪廓的雙層對比描邊。', en: 'Two contrasting outlines hugging the silhouette.' },
     },
 ];
 

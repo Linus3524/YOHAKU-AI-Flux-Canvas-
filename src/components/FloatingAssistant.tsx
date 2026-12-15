@@ -763,7 +763,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({ onAskAI, o
                           { label: '知識漫畫', desc: '多格漫畫分鏡，生動講解故事或教學知識點' },
                           { label: '簡報投影片', desc: '排版完整、適合社群分享的單頁簡報底圖' },
                           { label: '網頁 UI', desc: '首頁、後台、App 等 UI 介面視覺排版' },
-                          { label: '標準字設計', desc: '中／日／英原創標準字：輸入文案、選「我的審美 DNA」風格卡，自動加上字形鎖與反電腦字體規則。可出 2×2 提案，預設透明背景直接進畫布。' },
+                          { label: '標準字設計', desc: '輸入中、日或英文文案，讓 AI 提案或自己選風格和造字手法。一次生成 4 款，選一張就能微調筆畫或延伸同款變化。' },
                         ].map((m, i) => (
                           <div key={i} className="bg-white/80 border border-purple-100/50 rounded-lg px-2.5 py-2">
                             <div className="font-bold text-purple-700 text-[11px] mb-0.5">{m.label}</div>

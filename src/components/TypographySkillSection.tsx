@@ -1,26 +1,58 @@
-// 設計大師「標準字設計」分頁的專用介面：文案、語言、風格卡（審美 DNA＋通用）、模式、底色、提示詞預覽
+// 設計大師「標準字設計」分頁：文案 →「幫我想」（用途＋一句話）或「我自己選」（風格、造字手法、參考圖）→ 底部按鈕生成 4 款
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-    LANG_LABEL, countGlyphs, glyphCountAdvice, riskyGlyphs, suggestLineBreak, type TypographyLang,
+    LANG_LABEL, countGlyphs, suggestLineBreak, type TypographyLang,
 } from '../skills/typography/glyphLock';
-import { TYPOGRAPHY_STYLES, TYPOGRAPHY_CATEGORIES, type TypographyStyle } from '../skills/typography/styles';
+import { TYPOGRAPHY_STYLES, TYPOGRAPHY_CATEGORIES, genericThumbUrl, type SampleVersion, type TypographyCategory } from '../skills/typography/styles';
 import { DNA_CARDS, DNA_THUMBS, likedThumbUrl } from '../skills/typography/dnaCards';
+import { TECHNIQUES } from '../skills/typography/techniques';
+import { USAGE_PRESETS } from '../skills/typography/proposal';
+import { Icon } from './Icon';
+import { compileClassicPrompt } from '../skills/typography/classic';
 import {
-    compileTypographyPrompt, getTypographyStyle, modelWarnings, type TypographyConfig,
+    compileProposalJobs, getTypographyStyle, type TypographyConfig,
 } from '../skills/typography/compiler';
 import {
-    LIBRARY_SOURCE_LABEL, libraryStyleId, loadTypographyLibrary, readPicks, searchLibrary, writePick,
+    libraryStyleId, loadTypographyLibrary, readPicks, writePick,
     type LibraryEntry, type PickMap,
 } from '../skills/typography/library';
 
-type LibSource = 'picked' | 'liked' | 'sucai' | 'all';
+/** 風格庫篩選：全部／已收藏／某個分類 */
+type LibFilter = 'all' | 'recommended' | 'picked' | TypographyCategory;
 const LIB_PAGE = 30;
+
+/** 風格清單裡的一張卡（推薦、基本款、範例都轉成這個形狀） */
+interface StyleItem {
+    id: string; name: string; desc: string; group: TypographyCategory; recommended: boolean;
+    /** 收藏用的 key（風格庫用原始 id） */
+    favKey: string;
+    sample?: SampleVersion;
+    thumb?: string; flat: boolean; experimental: boolean; langOk: boolean; search: string;
+}
 
 interface Props {
     config: TypographyConfig;
     onChange: (patch: Partial<TypographyConfig>) => void;
     model: string;
     nativeAlpha: boolean;
+}
+
+/** 參考圖縮到長邊 1024，夠模型看、又不會太大 */
+function shrinkImage(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+            const k = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
+            const c = document.createElement('canvas');
+            c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+            c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+            URL.revokeObjectURL(url);
+            resolve(c.toDataURL('image/png'));
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('讀不到這張圖')); };
+        img.src = url;
+    });
 }
 
 const LANGS: TypographyLang[] = ['zh-Hant', 'ja', 'en'];
@@ -48,113 +80,132 @@ function ColorField({ value, onChange, placeholder }: { value: string; onChange:
                 className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent p-0" />
             <input value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
                 className="flex-1 min-w-0 text-[12px] text-[#1E293B] bg-transparent focus:outline-none" />
-            {value && <button type="button" onClick={() => onChange('')} className="text-[11px] text-gray-400 hover:text-gray-600">✕</button>}
+            {value && <button type="button" onClick={() => onChange('')} aria-label="清除" className="text-gray-400 hover:text-gray-600 flex items-center"><Icon name="close" size={14} /></button>}
         </div>
     );
 }
 
 export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange, model, nativeAlpha }) => {
-    const [showGeneric, setShowGeneric] = useState(false);
+    const [showMore, setShowMore] = useState(false);
     const [showPrompt, setShowPrompt] = useState(false);
+    const [refError, setRefError] = useState('');
+    const entry = cfg.entry ?? 'auto';
 
-    // 風格庫（讚過 73＋素材集市 218）：一進分頁就載入，確保上次選的 lib:xxx 在生成前已註冊
+    // 風格庫：一進分頁就載入，確保上次選的 lib:xxx 在生成前已註冊
     const [lib, setLib] = useState<LibraryEntry[] | null>(null);
     const [libLoaded, setLibLoaded] = useState(0); // 載入完成後觸發提示詞重算
     const [picks, setPicks] = useState<PickMap>(() => readPicks());
-    const [libOpen, setLibOpen] = useState(() => cfg.styleIds.some(id => id.startsWith('lib:')));
-    const [libSrc, setLibSrc] = useState<LibSource>(() => (Object.values(readPicks()).includes('y') ? 'picked' : 'liked'));
-    const [libCat, setLibCat] = useState('全部');
+    const [libFilter, setLibFilter] = useState<LibFilter>('all');
     const [libQuery, setLibQuery] = useState('');
     const [libLimit, setLibLimit] = useState(LIB_PAGE);
     useEffect(() => {
         let alive = true;
         loadTypographyLibrary().then(l => { if (alive) { setLib(l); setLibLoaded(v => v + 1); } }).catch(() => {});
-        // 校正頁在另一個分頁勾選時同步
         const sync = () => setPicks(readPicks());
         window.addEventListener('storage', sync);
         window.addEventListener('focus', sync);
         return () => { alive = false; window.removeEventListener('storage', sync); window.removeEventListener('focus', sync); };
     }, []);
-    const inSrc = (e: LibraryEntry, src: LibSource) => src === 'all' || (src === 'picked' ? picks[e.id] === 'y' : e.src === src);
-    const libVisible = useMemo(() => {
-        if (!lib) return [];
-        return searchLibrary(lib.filter(e => inSrc(e, libSrc) && (libCat === '全部' || e.category === libCat)), libQuery);
+    // 推薦（DNA 卡）＋基本款（通用風格）＋範例（風格庫）整理成同一份清單、同一套分類
+    const items = useMemo<StyleItem[]>(() => [
+        ...DNA_CARDS.map(st => ({
+            id: st.id, name: st.name, desc: st.desc, group: st.category, recommended: true, favKey: st.id,
+            thumb: st.dna ? likedThumbUrl(DNA_THUMBS[st.dna][0]) : undefined,
+            flat: st.flat, experimental: st.tier === 'experimental', langOk: st.langs.includes(cfg.lang), search: `${st.name} ${st.desc}`,
+        })),
+        ...TYPOGRAPHY_STYLES.map(st => ({
+            id: st.id, name: st.name, desc: st.desc, group: st.category, recommended: false, favKey: st.id,
+            sample: cfg.sampleVersions?.[st.id] ?? 'A' as const,
+            thumb: genericThumbUrl(st.id, cfg.sampleVersions?.[st.id]),
+            flat: st.flat, experimental: st.tier === 'experimental', langOk: st.langs.includes(cfg.lang), search: `${st.name} ${st.desc}`,
+        })),
+        ...(lib ?? []).map(e => ({
+            id: libraryStyleId(e), name: e.title || e.id, desc: '', group: e.group, recommended: false, favKey: e.id,
+            thumb: e.thumb, flat: e.flat, experimental: false, langOk: true, search: `${e.title} ${e.text} ${e.prompt}`,
+        })),
+    ], [lib, cfg.lang, cfg.sampleVersions]);
+    const match = (it: StyleItem, f: LibFilter) => f === 'all' || (f === 'recommended' ? it.recommended : f === 'picked' ? picks[it.favKey] === 'y' : it.group === f);
+    const q = libQuery.trim().toLowerCase();
+    const visible = useMemo(() => items.filter(it => match(it, libFilter) && (!q || it.search.toLowerCase().includes(q))),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [lib, libSrc, libCat, libQuery, picks]);
-    const libCats = useMemo(() => (lib ? ['全部', ...Array.from(new Set(lib.filter(e => inSrc(e, libSrc)).map(e => e.category)))] : ['全部']),
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [lib, libSrc, picks]);
+        [items, libFilter, q, picks]);
+    const countIn = (f: LibFilter) => items.filter(it => match(it, f)).length;
     const togglePick = (id: string) => setPicks(writePick(id, picks[id] === 'y' ? null : 'y'));
 
     const n = countGlyphs(cfg.text, cfg.lang);
-    const advice = glyphCountAdvice(n, cfg.lang);
-    const risky = riskyGlyphs(cfg.text, cfg.lang);
+    const techniques = cfg.techniques ?? [];
     const lineSuggestion = suggestLineBreak(cfg.text, cfg.lang);
-    const warnings = useMemo(() => modelWarnings(cfg, model), [cfg, model]);
-    const prompt = useMemo(() => (showPrompt ? compileTypographyPrompt(cfg, model, nativeAlpha) : ''),
-        // libLoaded：風格庫載入後要重算（lib:xxx 這時才找得到）
+    const prompts = useMemo(() => (!showPrompt ? [] : cfg.entry === 'single'
+        ? [compileClassicPrompt(cfg, model, nativeAlpha)]
+        : compileProposalJobs(cfg, model, nativeAlpha).map(j => j.prompt)),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [showPrompt, cfg, model, nativeAlpha, libLoaded]);
-    const selectedNames = cfg.styleIds.map(id => getTypographyStyle(id)?.name).filter(Boolean) as string[];
-    const maxPick = cfg.mode === 'board2x2' ? 4 : 1;
+    const classic = entry === 'single';
+    const board = classic && cfg.classicMode === 'board2x2';
+    const selIds = classic ? (cfg.classicStyleIds ?? []) : cfg.styleIds;
+    const selectedNames = selIds.map(id => {
+        const style = getTypographyStyle(id);
+        return style?.sampleText && !classic ? `${style.name} ${cfg.sampleVersions?.[id] ?? 'A'}` : style?.name;
+    }).filter(Boolean);
+    const maxPick = classic && !board ? 1 : 4;
+    const setSel = (ids: string[]) => onChange(classic ? { classicStyleIds: ids } : { styleIds: ids });
 
     const toggleStyle = (id: string) => {
-        if (maxPick === 1) return onChange({ styleIds: [id] });
-        const has = cfg.styleIds.includes(id);
-        if (has) return onChange({ styleIds: cfg.styleIds.filter(x => x !== id) });
-        onChange({ styleIds: [...cfg.styleIds, id].slice(-maxPick) });
+        if (selIds.includes(id)) return setSel(selIds.filter(x => x !== id));
+        setSel([...selIds, id].slice(-maxPick));
     };
 
-    const card = (s: TypographyStyle) => {
-        const idx = cfg.styleIds.indexOf(s.id);
-        const on = idx >= 0;
-        const thumbs = s.dna ? DNA_THUMBS[s.dna] : undefined;
-        const langOk = s.langs.includes(cfg.lang);
-        return (
-            <button key={s.id} type="button" onClick={() => toggleStyle(s.id)} title={s.desc}
-                className={`relative text-left rounded-xl border overflow-hidden transition-all ${on ? 'border-[#AF52DE] ring-2 ring-[#AF52DE]/25' : 'border-[#E2E8F0] hover:border-[#C4B5FD]'} ${langOk ? '' : 'opacity-50'}`}>
-                {thumbs && (
-                    <div className="grid grid-cols-3 gap-px bg-black">
-                        {thumbs.map(t => <img key={t} src={likedThumbUrl(t)} alt="" loading="lazy" className="w-full aspect-square object-cover" />)}
-                    </div>
-                )}
-                <div className="px-2 py-1.5 bg-white">
-                    <div className="flex items-center gap-1">
-                        <span className="text-[12px] font-bold text-[#1E293B] truncate">{s.name}</span>
-                        {s.tier === 'experimental' && <span className="text-[9px] px-1 rounded bg-amber-50 text-amber-600 font-bold shrink-0">實驗</span>}
-                        {!s.flat && <span className="text-[9px] px-1 rounded bg-slate-100 text-slate-500 font-bold shrink-0">非平面</span>}
-                    </div>
-                    <div className="text-[10px] text-[#64748B] leading-snug line-clamp-2">{s.desc}</div>
-                </div>
-                {on && maxPick > 1 && (
-                    <span className="absolute top-1 right-1 w-5 h-5 rounded-full bg-[#AF52DE] text-white text-[10px] font-bold flex items-center justify-center">{idx + 1}</span>
-                )}
-            </button>
-        );
+    const onRefFile = async (f?: File | null) => {
+        setRefError('');
+        if (!f) return;
+        try { onChange({ refImage: await shrinkImage(f) }); }
+        catch (e: any) { setRefError(e?.message || '讀不到這張圖'); }
     };
 
-    const libCard = (e: LibraryEntry) => {
-        const sid = libraryStyleId(e);
-        const idx = cfg.styleIds.indexOf(sid);
+    const styleCard = (it: StyleItem) => {
+        const idx = selIds.indexOf(it.id);
         const on = idx >= 0;
-        const fav = picks[e.id] === 'y';
+        const fav = picks[it.favKey] === 'y';
         return (
-            <div key={e.id} role="button" tabIndex={0} onClick={() => toggleStyle(sid)} onKeyDown={ev => { if (ev.key === 'Enter') toggleStyle(sid); }}
-                title={e.prompt}
-                className={`relative rounded-xl border overflow-hidden cursor-pointer transition-all bg-white ${on ? 'border-[#AF52DE] ring-2 ring-[#AF52DE]/25' : 'border-[#E2E8F0] hover:border-[#C4B5FD]'}`}>
-                {e.thumb
-                    ? <img src={e.thumb} alt="" loading="lazy" className="w-full aspect-square object-cover bg-black" />
-                    : <div className="w-full aspect-square bg-slate-100" />}
-                <div className="px-1.5 py-1">
-                    <div className="text-[11px] font-bold text-[#1E293B] truncate">{e.title || e.id}</div>
-                    <div className="text-[9px] text-[#94A3B8] truncate">{LIBRARY_SOURCE_LABEL[e.src]}{e.flat ? '' : '・非平面'}</div>
-                </div>
-                <button type="button" onClick={ev => { ev.stopPropagation(); togglePick(e.id); }} title={fav ? '取消精選' : '加入精選'}
-                    className={`absolute top-1 left-1 w-6 h-6 rounded-full text-[13px] flex items-center justify-center backdrop-blur ${fav ? 'bg-white/90 text-rose-500' : 'bg-black/30 text-white/80 hover:text-white'}`}>
-                    {fav ? '♥' : '♡'}
+            <div key={it.id} className={`relative rounded-xl border overflow-hidden bg-white ${on ? 'border-[#AF52DE] ring-2 ring-[#AF52DE]/25' : 'border-[#E2E8F0] hover:border-[#C4B5FD]'} ${it.langOk ? '' : 'opacity-50'}`}>
+                <button type="button" aria-pressed={on} aria-label={it.name} title={it.desc || it.name}
+                    onClick={() => toggleStyle(it.id)} className="block w-full text-left focus-visible:outline-offset-[-2px]">
+                    <span className="w-full aspect-square bg-[#F1F5F9] flex items-center justify-center">
+                        {it.thumb ? <img key={it.thumb} src={it.thumb} alt="" loading="lazy" className="w-full h-full object-cover"
+                            onError={ev => { (ev.currentTarget as HTMLImageElement).style.display = 'none'; }} /> : (
+                            <span className="w-[2em] text-center text-xl font-black leading-tight text-slate-700">{it.name}</span>
+                        )}
+                    </span>
+                    <span className="block px-1.5 py-1">
+                        <span className="block text-[11px] font-bold text-[#1E293B] truncate">{it.name}</span>
+                        <span className="block text-[9px] text-[#94A3B8] truncate">
+                            {[it.recommended && '推薦', it.experimental && '實驗', !it.flat && '非平面'].filter(Boolean).join('・') || '\u00a0'}
+                        </span>
+                    </span>
+                </button>
+                {it.sample && !classic && (
+                    <div className="flex mx-1 mb-1 p-0.5 rounded-lg bg-slate-100">
+                        {(['A', 'B'] as const).map(version => (
+                            <button type="button" key={version} aria-label={`${it.name} 範例 ${version}`}
+                                aria-pressed={on && it.sample === version}
+                                onClick={() => onChange({
+                                    styleIds: on ? cfg.styleIds : [...cfg.styleIds, it.id].slice(-maxPick),
+                                    sampleVersions: { ...cfg.sampleVersions, [it.id]: version },
+                                })}
+                                className={`flex-1 py-1 rounded-md text-[11px] font-semibold ${it.sample === version
+                                    ? on ? 'bg-purple-700 text-white' : 'bg-white shadow-sm text-slate-800'
+                                    : 'text-slate-500 hover:text-purple-700'}`}>
+                                {version} 款
+                            </button>
+                        ))}
+                    </div>
+                )}
+                <button type="button" onClick={ev => { ev.stopPropagation(); togglePick(it.favKey); }} title={fav ? '取消收藏' : '加入收藏'} aria-label={fav ? '取消收藏' : '加入收藏'}
+                    className={`absolute top-1 left-1 w-6 h-6 rounded-full flex items-center justify-center backdrop-blur ${fav ? 'bg-white/90 text-rose-500' : 'bg-black/30 text-white/80 hover:text-white'}`}>
+                    <Icon name="favorite" size={14} filled={fav} />
                 </button>
                 {on && (
-                    <span className="absolute top-1 right-1 w-5 h-5 rounded-full bg-[#AF52DE] text-white text-[10px] font-bold flex items-center justify-center">{maxPick > 1 ? idx + 1 : '✓'}</span>
+                    <span className="pointer-events-none absolute top-1 right-1 w-5 h-5 rounded-full bg-[#AF52DE] text-white text-[10px] font-bold flex items-center justify-center">{idx + 1}</span>
                 )}
             </div>
         );
@@ -169,8 +220,8 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                     placeholder={cfg.lang === 'en' ? 'e.g. YOHAKU' : cfg.lang === 'ja' ? '例：よはく珈琲' : '例：夏日橘子（換行＝分行）'}
                     className={`${input} resize-none leading-relaxed`} />
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                    <span className={`px-2 py-0.5 rounded-full font-bold ${advice.level === 'ok' ? 'bg-emerald-50 text-emerald-700' : advice.level === 'warn' ? 'bg-amber-50 text-amber-700' : 'bg-gray-100 text-gray-500'}`}>
-                        {LANG_LABEL[cfg.lang]} · {advice.text}
+                    <span className="px-2 py-0.5 rounded-full font-bold bg-slate-100 text-slate-600">
+                        {LANG_LABEL[cfg.lang]} · {n} {cfg.lang === 'en' ? '個字母' : '字'}
                     </span>
                     {lineSuggestion && (
                         <button type="button" onClick={() => onChange({ text: lineSuggestion })}
@@ -179,11 +230,6 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                         </button>
                     )}
                 </div>
-                {risky.length > 0 && (
-                    <div className="mt-1.5 text-[11px] text-amber-700 bg-amber-50/70 rounded-lg px-2.5 py-1.5 leading-relaxed">
-                        易錯字：{risky.map(r => `「${r.ch}」常被畫成「${r.ja !== r.ch ? r.ja : r.sc}」`).join('、')}。提示詞已逐字鎖定，生成後請再確認。
-                    </div>
-                )}
             </div>
 
             <div>
@@ -191,143 +237,188 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                 <Seg value={cfg.lang} options={LANGS.map(l => ({ id: l, label: LANG_LABEL[l] }))} onChange={v => onChange({ lang: v })} />
             </div>
 
-            {/* 副標 */}
-            <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
-                <div>
-                    <div className={label}>副標（選填）</div>
-                    <input value={cfg.subText} onChange={e => onChange({ subText: e.target.value })} placeholder="例：CITRUS GREEN TEA SODA" className={input} />
-                </div>
-                <select value={cfg.subLang} onChange={e => onChange({ subLang: e.target.value as TypographyLang })}
-                    className="text-[12px] bg-white border border-[#E2E8F0] rounded-xl px-2 py-2 focus:outline-none focus:border-[#AF52DE]">
-                    {LANGS.map(l => <option key={l} value={l}>{LANG_LABEL[l]}</option>)}
-                </select>
-            </div>
-
+            {/* 起手式 */}
             <div>
-                <div className={label}>意象符號（選填，會長進筆畫）</div>
-                <input value={cfg.motifs} onChange={e => onChange({ motifs: e.target.value })} placeholder="例：橘瓣、氣泡、茶葉" className={input} />
+                <div className={label}>怎麼開始</div>
+                <Seg value={entry} options={[{ id: 'auto', label: '幫我想' }, { id: 'manual', label: '我自己選' }, { id: 'single', label: '指定一款' }]} onChange={v => onChange({ entry: v })} />
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-                <div>
-                    <div className={label}>主色</div>
-                    <ColorField value={cfg.mainColor} onChange={v => onChange({ mainColor: v })} placeholder="AI 自選" />
-                </div>
-                <div>
-                    <div className={label}>點綴色</div>
-                    <ColorField value={cfg.accentColor} onChange={v => onChange({ accentColor: v })} placeholder="不指定" />
-                </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-                <div>
-                    <div className={label}>模式</div>
-                    <Seg value={cfg.mode} options={[{ id: 'single', label: '單一字標' }, { id: 'board2x2', label: '2×2 提案' }]}
-                        onChange={v => onChange({ mode: v, styleIds: v === 'single' ? cfg.styleIds.slice(0, 1) : cfg.styleIds })} />
-                </div>
-                <div>
-                    <div className={label}>排列</div>
-                    <Seg value={cfg.layout} options={[{ id: 'horizontal', label: '橫排' }, { id: 'vertical', label: '直排' }]} onChange={v => onChange({ layout: v })} />
-                </div>
-            </div>
-
-            <div>
-                <div className={label}>背景</div>
-                <Seg value={cfg.background} options={[{ id: 'transparent', label: '透明' }, { id: 'white', label: '純白底' }, { id: 'black', label: '純黑底' }]}
-                    onChange={v => onChange({ background: v })} />
-                {cfg.background === 'transparent' && (
-                    <div className="mt-1 text-[10px] text-[#64748B]">
-                        {nativeAlpha ? '此模型直接輸出透明 PNG。' : '此模型不支援原生透明：先畫在純色底，進畫布後自動轉成透明。'}
+            {entry === 'auto' ? (
+                <div className="flex flex-col gap-2.5 bg-white rounded-2xl border border-[#E9D5FF] p-3">
+                    <div>
+                        <div className={label}>用途</div>
+                        <div className="flex flex-wrap gap-1.5">
+                            {USAGE_PRESETS.map(u => (
+                                <button key={u.id} type="button" onClick={() => onChange({ usage: u.id })}
+                                    className={`px-2.5 py-1 rounded-full text-[12px] font-semibold border transition-all ${cfg.usage === u.id ? 'bg-[#AF52DE] text-white border-[#AF52DE]' : 'bg-white text-[#475569] border-[#E2E8F0] hover:border-[#C4B5FD]'}`}>
+                                    {u.label}
+                                </button>
+                            ))}
+                        </div>
                     </div>
-                )}
-            </div>
-
-            {/* 風格卡 */}
-            <div>
-                <div className={`${label} flex items-center justify-between`}>
-                    <span>我的審美 DNA {maxPick > 1 ? `（可選 ${maxPick} 個，不足會自動補）` : ''}</span>
-                    <a href="/docs/typography/dna-review.html" target="_blank" rel="noreferrer" className="normal-case font-semibold text-[#AF52DE] hover:underline">校正 DNA →</a>
+                    <div>
+                        <div className={label}>一句話描述（選填）</div>
+                        <input value={cfg.brief ?? ''} onChange={e => onChange({ brief: e.target.value })} placeholder="例：日式茶館，安靜、有山有海" className={input} />
+                    </div>
+                    <div className="text-[11px] text-[#64748B] leading-relaxed">
+                        AI 會依用途挑 4 款風格，搭配不同造字手法、意象和顏色，按下方按鈕一次生成 4 張。挑一張喜歡的，就能在結果視窗裡繼續精修。
+                    </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2">{DNA_CARDS.map(card)}</div>
-            </div>
+            ) : (
+                <div className="flex flex-col gap-4 bg-white rounded-2xl border border-[#E9D5FF] p-3">
+                    {classic && (
+                        <div>
+                            <div className={label}>出圖方式</div>
+                            <Seg value={cfg.classicMode ?? 'single'} options={[{ id: 'single', label: '單張' }, { id: 'board2x2', label: '四格提案板' }]}
+                                onChange={v => onChange({ classicMode: v, classicStyleIds: v === 'single' ? (cfg.classicStyleIds ?? []).slice(0, 1) : cfg.classicStyleIds })} />
+                            <div className="mt-1.5 text-[11px] text-[#64748B] leading-relaxed">
+                                {board
+                                    ? '一張圖裡放四格，每格一種風格（最多選 4 個，不足會自動補）。挑中喜歡的格子，可以在結果視窗延伸成單一字標。'
+                                    : '用你選的一個風格生成，意象會長進筆畫。想多抽幾張比較，在下方調張數。'}
+                            </div>
+                        </div>
+                    )}
+                    {/* 參考圖 */}
+                    {!classic && <div>
+                        <div className={label}>參考圖（選填：草稿、喜歡的字）</div>
+                        {cfg.refImage ? (
+                            <div className="flex items-center gap-2.5">
+                                <img src={cfg.refImage} alt="" className="w-16 h-16 object-contain rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]" />
+                                <div className="text-[11px] text-[#64748B] flex-1">會參考這張的筆畫和氣質，但不會照抄裡面的字。<br />（參考圖不會存進便利貼，關掉面板後要重新上傳）</div>
+                                <button type="button" onClick={() => onChange({ refImage: undefined })} className="text-[11px] text-[#94A3B8] hover:text-[#475569]">移除</button>
+                            </div>
+                        ) : (
+                            <label className="flex items-center justify-center gap-1.5 py-3 rounded-xl border border-dashed border-[#CBD5E1] text-[12px] font-semibold text-[#64748B] hover:border-[#AF52DE] hover:text-[#AF52DE] cursor-pointer transition-all">
+                                ＋ 上傳參考圖
+                                <input type="file" accept="image/*" className="hidden" onChange={e => { void onRefFile(e.target.files?.[0]); e.target.value = ''; }} />
+                            </label>
+                        )}
+                        {refError && <div className="mt-1 text-[11px] text-rose-600">{refError}</div>}
+                    </div>}
 
-            {/* 風格庫：讚過 73＋素材集市 218，可搜尋、分類、♥ 精選 */}
-            <div>
-                <button type="button" onClick={() => setLibOpen(v => !v)} className={`${label} flex items-center gap-1 hover:text-[#475569]`}>
-                    {libOpen ? '▾' : '▸'} 風格庫（{lib ? lib.length : '載入中'}）・精選 ♥ {Object.values(picks).filter(v => v === 'y').length}
-                </button>
-                {libOpen && (
-                    <div className="flex flex-col gap-2">
-                        <div className="flex flex-wrap gap-1">
-                            {(['picked', 'liked', 'sucai', 'all'] as LibSource[]).map(src => {
-                                const n = lib ? lib.filter(e => inSrc(e, src)).length : 0;
-                                const txt = src === 'picked' ? '♥ 精選' : src === 'all' ? '全部' : LIBRARY_SOURCE_LABEL[src];
+                    {!classic && <fieldset>
+                        <legend className={label}>造字手法（可複選）</legend>
+                        <div className="flex flex-wrap gap-1.5">
+                            {TECHNIQUES.map(t => {
+                                const on = techniques.includes(t.id);
+                                const next = on ? techniques.filter(id => id !== t.id)
+                                    : [...techniques.filter(id => id !== t.excludes), t.id];
                                 return (
-                                    <button key={src} type="button" onClick={() => { setLibSrc(src); setLibCat('全部'); setLibLimit(LIB_PAGE); }}
-                                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${libSrc === src ? 'bg-[#AF52DE] text-white border-[#AF52DE]' : 'bg-white text-[#475569] border-[#E2E8F0] hover:border-[#C4B5FD]'}`}>
-                                        {txt}（{n}）
+                                    <button key={t.id} type="button" aria-pressed={on} title={t.zh}
+                                        onClick={() => onChange({ techniques: next })}
+                                        className="px-2.5 py-1.5 rounded-full text-[12px] font-semibold border border-[#E2E8F0] text-[#475569] hover:border-[#AF52DE] aria-pressed:border-[#7E22CE] aria-pressed:bg-[#7E22CE] aria-pressed:text-white focus-visible:outline-purple-700">
+                                        {t.label}
                                     </button>
                                 );
                             })}
                         </div>
-                        <div className="grid grid-cols-[1fr_auto] gap-2">
-                            <input value={libQuery} onChange={e => { setLibQuery(e.target.value); setLibLimit(LIB_PAGE); }} placeholder="搜尋：圓潤、書法、星、連筆…" className={input} />
-                            <select value={libCat} onChange={e => { setLibCat(e.target.value); setLibLimit(LIB_PAGE); }}
-                                className="max-w-[150px] text-[12px] bg-white border border-[#E2E8F0] rounded-xl px-2 py-2 focus:outline-none focus:border-[#AF52DE]">
-                                {libCats.map(c => <option key={c} value={c}>{c === '全部' ? '全部分類' : c}</option>)}
-                            </select>
+                        {techniques.includes('motif') && <p className="mt-1.5 text-[11px] text-slate-600">在下方填入要融入筆畫的意象，留空就依文案發想。</p>}
+                    </fieldset>}
+
+                    <div>
+                        <div className={label}>意象符號（選填，會長進筆畫）</div>
+                        <input value={cfg.motifs} onChange={e => onChange({ motifs: e.target.value })} placeholder="例：橘瓣、氣泡、茶葉" className={input} />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                        <div>
+                            <div className={label}>主色</div>
+                            <ColorField value={cfg.mainColor} onChange={v => onChange({ mainColor: v })} placeholder="AI 自選" />
                         </div>
-                        {libSrc === 'picked' && libVisible.length === 0 && (
+                        <div>
+                            <div className={label}>點綴色</div>
+                            <ColorField value={cfg.accentColor} onChange={v => onChange({ accentColor: v })} placeholder="不指定" />
+                        </div>
+                    </div>
+
+                    <div>
+                        <div className={label}>補充要求（選填）</div>
+                        <input value={cfg.note ?? ''} onChange={e => onChange({ note: e.target.value })} placeholder="例：最後一筆繞回第一個字下方" className={input} />
+                    </div>
+
+                    {/* 風格：全部整理成一區，用分類篩選 */}
+                    <div className="flex flex-col gap-2">
+                        <div className={`${label} mb-0`}>{classic && !board ? '風格（選 1 個）' : '風格（最多 4 個，不足會自動補）'}</div>
+                        {!classic && <p className="text-[11px] leading-relaxed text-slate-600">
+                            點 A 款或 B 款就能選取或切換範例。{cfg.refImage ? '生成時優先參考你上傳的圖片。' : '生成時會參考所選範例的筆畫。'}
+                        </p>}
+                        <div className="flex flex-wrap gap-1">
+                            {([['all', '全部'], ['recommended', '推薦'], ['picked', '已收藏'], ...TYPOGRAPHY_CATEGORIES.map(c => [c.id, c.label])] as Array<[LibFilter, string]>).map(([f, txt]) => {
+                                const cnt = countIn(f);
+                                if (cnt === 0 && f !== 'picked') return null;
+                                return (
+                                    <button key={f} type="button" onClick={() => { setLibFilter(f); setLibLimit(LIB_PAGE); }}
+                                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${libFilter === f ? 'bg-[#AF52DE] text-white border-[#AF52DE]' : 'bg-white text-[#475569] border-[#E2E8F0] hover:border-[#C4B5FD]'}`}>
+                                        {txt}（{cnt}）
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        <input value={libQuery} onChange={e => { setLibQuery(e.target.value); setLibLimit(LIB_PAGE); }} placeholder="搜尋：圓潤、書法、星、連筆…" className={input} />
+                        {libFilter === 'picked' && visible.length === 0 && (
                             <div className="text-[11px] text-[#64748B] bg-white rounded-lg px-2.5 py-2 border border-dashed border-[#E2E8F0]">
-                                還沒有精選。點卡片左上角的 ♡ 收藏，或到「校正 DNA」頁一次勾選。
+                                還沒有收藏。點卡片左上角的愛心，常用的風格就會集中在這裡。
                             </div>
                         )}
-                        <div className="grid grid-cols-3 gap-2">{libVisible.slice(0, libLimit).map(libCard)}</div>
-                        {libVisible.length > libLimit && (
+                        <div className="grid grid-cols-3 gap-2">{visible.slice(0, libLimit).map(styleCard)}</div>
+                        {visible.length > libLimit && (
                             <button type="button" onClick={() => setLibLimit(v => v + LIB_PAGE)} className="text-[11px] font-semibold text-[#AF52DE] hover:underline self-center">
-                                顯示更多（還有 {libVisible.length - libLimit}）
+                                顯示更多（還有 {visible.length - libLimit}）
                             </button>
                         )}
                     </div>
-                )}
-            </div>
 
-            <div>
-                <button type="button" onClick={() => setShowGeneric(v => !v)} className={`${label} flex items-center gap-1 hover:text-[#475569]`}>
-                    {showGeneric ? '▾' : '▸'} 通用風格（{TYPOGRAPHY_STYLES.length}）
-                </button>
-                {showGeneric && TYPOGRAPHY_CATEGORIES.map(cat => {
-                    const list = TYPOGRAPHY_STYLES.filter(s => s.category === cat.id);
-                    if (!list.length) return null;
-                    return (
-                        <div key={cat.id} className="mb-2">
-                            <div className="text-[10px] font-bold text-[#94A3B8] mb-1">{cat.label}</div>
-                            <div className="grid grid-cols-2 gap-2">{list.map(card)}</div>
+                    {selectedNames.length > 0 && (
+                        <div className="text-[11px] text-[#475569]">
+                            已選：{selectedNames.map((nm, i) => <span key={i} className="inline-block mr-1 mb-1 px-2 py-0.5 rounded-full bg-purple-50 text-[#7E22CE] font-semibold">{i + 1}. {nm}</span>)}
+                            <button type="button" onClick={() => setSel([])} className="text-[#94A3B8] hover:text-[#475569]">清除</button>
                         </div>
-                    );
-                })}
-            </div>
+                    )}
 
-            {selectedNames.length > 0 && (
-                <div className="text-[11px] text-[#475569]">
-                    已選風格：{selectedNames.map((nm, i) => <span key={i} className="inline-block mr-1 mb-1 px-2 py-0.5 rounded-full bg-purple-50 text-[#7E22CE] font-semibold">{maxPick > 1 ? `${i + 1}. ` : ''}{nm}</span>)}
                 </div>
             )}
 
-            {warnings.length > 0 && (
-                <div className="text-[11px] text-amber-700 bg-amber-50/70 rounded-lg px-2.5 py-1.5 leading-relaxed">
-                    {warnings.map(w => <div key={w}>⚠️ {w}</div>)}
+            {/* 其他設定（兩種起手式共用） */}
+            <button type="button" onClick={() => setShowMore(v => !v)} className={`${label} flex items-center gap-1 hover:text-[#475569] mb-0`}>
+                {showMore ? '▾' : '▸'} 副標、排列、背景
+            </button>
+            {showMore && (<>
+                <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
+                    <div>
+                        <div className={label}>副標（選填）</div>
+                        <input value={cfg.subText} onChange={e => onChange({ subText: e.target.value })} placeholder="例：CITRUS GREEN TEA SODA" className={input} />
+                    </div>
+                    <select value={cfg.subLang} onChange={e => onChange({ subLang: e.target.value as TypographyLang })}
+                        className="text-[12px] bg-white border border-[#E2E8F0] rounded-xl px-2 py-2 focus:outline-none focus:border-[#AF52DE]">
+                        {LANGS.map(l => <option key={l} value={l}>{LANG_LABEL[l]}</option>)}
+                    </select>
                 </div>
-            )}
-
-            <div>
-                <button type="button" onClick={() => setShowPrompt(v => !v)} className="text-[11px] font-semibold text-[#AF52DE] hover:underline">
-                    {showPrompt ? '收起提示詞' : '查看編譯後的提示詞'}
-                </button>
-                {showPrompt && (
-                    <pre className="mt-1.5 max-h-56 overflow-y-auto whitespace-pre-wrap text-[10.5px] leading-relaxed text-[#334155] bg-white border border-[#E2E8F0] rounded-xl p-2.5">{prompt}</pre>
+                <div>
+                    <div className={label}>排列</div>
+                    <Seg value={cfg.layout} options={[{ id: 'horizontal', label: '橫排' }, { id: 'vertical', label: '直排' }]} onChange={v => onChange({ layout: v })} />
+                    {entry === 'auto' && <div className="mt-1 text-[10px] text-[#64748B]">「幫我想」時 AI 也可能依用途調整排列。</div>}
+                </div>
+                <div>
+                    <div className={label}>背景</div>
+                    <Seg value={cfg.background} options={[{ id: 'transparent', label: '透明' }, { id: 'white', label: '純白底' }, { id: 'black', label: '純黑底' }]}
+                        onChange={v => onChange({ background: v })} />
+                    {cfg.background === 'transparent' && (
+                        <div className="mt-1 text-[10px] text-[#64748B]">
+                            {nativeAlpha ? '此模型直接輸出透明 PNG。' : '此模型不支援原生透明：先畫在純色底，進畫布後自動轉成透明。'}
+                        </div>
+                    )}
+                </div>
+                {entry !== 'auto' && (
+                    <div>
+                        <button type="button" onClick={() => setShowPrompt(v => !v)} className="text-[11px] font-semibold text-[#AF52DE] hover:underline">
+                            {showPrompt ? '收起提示詞' : classic ? '查看提示詞' : '查看 4 張的提示詞'}
+                        </button>
+                        {showPrompt && (
+                            <pre className="mt-1.5 max-h-56 overflow-y-auto whitespace-pre-wrap text-[10.5px] leading-relaxed text-[#334155] bg-white border border-[#E2E8F0] rounded-xl p-2.5">{classic ? prompts[0] : prompts.map((p, i) => `── 方案 ${'ABCD'[i]} ──\n${p}`).join('\n\n')}</pre>
+                        )}
+                    </div>
                 )}
-            </div>
+            </>)}
         </div>
     );
 };

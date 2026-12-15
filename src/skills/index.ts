@@ -146,7 +146,7 @@ export const SKILL_LIST: SkillMetadata[] = [
     id: 'typography',
     name: 'Typography',
     name_zh: '標準字設計',
-    desc: '中日英原創標準字／藝術字：審美 DNA 風格卡、提案板、透明背景直接進畫布',
+    desc: '中、日、英文標準字設計，自選造字手法或讓 AI 提出 4 個方向',
     defaultConfig: TYPOGRAPHY_DEFAULT_CONFIG,
     optionGroups: [], // 介面由 DesignMasterPanel 的專用區塊負責
   },

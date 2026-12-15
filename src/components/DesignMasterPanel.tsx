@@ -1,7 +1,8 @@
 // 設計大師面板 — 更加精緻的 iOS/macOS 玻璃質感介面，解決多重滾動條與按鈕沉重感
 import { atlasModelSupportsTransparency, atlasModelNativeAlpha, modelSupportsSeed } from '../utils/atlasImage';
 import { TypographySkillSection } from './TypographySkillSection';
-import { TYPOGRAPHY_DEFAULT_CONFIG, compileTypographyPrompt, aspectForTypography, type TypographyConfig } from '../skills/typography/compiler';
+import { TYPOGRAPHY_DEFAULT_CONFIG, persistableTypography, type TypographyConfig } from '../skills/typography/compiler';
+import { applyProposal, planProposal } from '../skills/typography/proposal';
 import React, { useState } from 'react';
 import { newGenAI } from '../ai/geminiClient';
 import { getActiveGeminiTextModel } from '../ai/geminiTextModels';
@@ -59,6 +60,8 @@ interface DesignMasterPanelProps {
   showToast: (msg: string) => void;
   onGenerate: (prompt: string, count: 1 | 2 | 3 | 4, model: string, autoRemoveBg: boolean, aspect?: string, imageSize?: '1K' | '2K' | '4K', refStyleIndex?: number, refStyleScope?: 'all' | 'style-only', stickerDebgBorder?: boolean, customSeed?: number) => void;
   onClose: () => void;
+  /** 標準字生成時回報設定與模型（結果視窗用來點格延伸） */
+  onTypographyGenerate?: (cfg: TypographyConfig, model: string) => void;
   /** 便利貼本身的參考圖插槽（最多 8 張），讓所有 skill 模式都能用同一份參考圖生成 */
   referenceImages?: (string | null)[];
   onUpdateReferenceImages?: (refs: (string | null)[]) => void;
@@ -75,6 +78,20 @@ interface DesignMasterPanelProps {
   /** 將目前設定回存（生成或關閉時呼叫），供下次進入同一張便利貼還原 */
   onPersistState?: (s: DesignMasterPersistState) => void;
   onGenerateBrandKit?: (brief: any, model: string, resolution: '1K' | '2K' | '4K') => void;
+}
+
+const DEFAULT_NOTE_TEXT = '新筆記';
+const LAST_USED_KEY = 'yohaku-design-master-last-v1';
+function readLastUsed(): { activeSkill?: string; model?: string } {
+  try {
+    const v = JSON.parse(localStorage.getItem(LAST_USED_KEY) || '{}');
+    const okSkill = SKILL_LIST.some(s => s.id === v.activeSkill);
+    const okModel = MODEL_OPTIONS.some(m => m.id === v.model);
+    return { activeSkill: okSkill ? v.activeSkill : undefined, model: okModel ? v.model : undefined };
+  } catch { return {}; }
+}
+function writeLastUsed(v: { activeSkill: string; model: string }) {
+  try { localStorage.setItem(LAST_USED_KEY, JSON.stringify(v)); } catch { /* 無痕模式等情況略過 */ }
 }
 
 export interface DesignMasterPersistState {
@@ -104,6 +121,12 @@ const MODEL_OPTIONS: { id: string; label: string; badge: string; needsAtlas: boo
   { id: 'qwen-image-2', label: 'Qwen Image 2.0', badge: 'Atlas Cloud', needsAtlas: true },
 ];
 
+/** 標準字分頁的模型特性（2026-12-15 實測；只寫中性描述，不做提醒或自動切換） */
+const TYPO_MODEL_HINT: Record<string, string> = {
+  'nano-banana-3': '字形最穩',
+  'seedream-v5.5': '造字幅度大',
+};
+
 export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
   noteContent,
   isGenerating,
@@ -113,6 +136,7 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
   showToast,
   onGenerate,
   onClose,
+  onTypographyGenerate,
   referenceImages,
   onUpdateReferenceImages,
   referenceMode = 'blend',
@@ -123,7 +147,11 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
   onPersistState,
   onGenerateBrandKit,
 }) => {
-  const [activeSkill, setActiveSkill] = useState<SkillType>(initialState?.activeSkill ?? 'sticker');
+  // 新便利貼預設文字「新筆記」不當成內容，免得被拿去生成
+  const noteText = noteContent.trim() === DEFAULT_NOTE_TEXT ? '' : noteContent;
+  // 沒有存檔的便利貼：沿用上一次用的技能分頁與模型
+  const lastUsed = readLastUsed();
+  const [activeSkill, setActiveSkill] = useState<SkillType>(initialState?.activeSkill ?? (lastUsed.activeSkill as SkillType) ?? 'sticker');
   const [isOptimizing, setIsOptimizing] = useState(false);
 
   const handleOptimizePrompt = async () => {
@@ -152,11 +180,13 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
     if (initialState?.configs) {
       const restored: any = { ...initialState.configs };
       SKILL_LIST.forEach(skill => { if (!restored[skill.id]) restored[skill.id] = { ...skill.defaultConfig }; });
+      // 標準字設定陸續加了欄位（用途、描述、提案…）→ 舊存檔用預設值補齊
+      restored.typography = { ...TYPOGRAPHY_DEFAULT_CONFIG, ...(restored.typography || {}) };
       return restored;
     }
 
-    const firstLine = noteContent.split('\n')[0]?.trim() || '';
-    const remainingText = noteContent.split('\n').slice(1).join('\n')?.trim() || '';
+    const firstLine = noteText.split('\n')[0]?.trim() || '';
+    const remainingText = noteText.split('\n').slice(1).join('\n')?.trim() || '';
 
     const initialConfigs: any = {};
     SKILL_LIST.forEach(skill => {
@@ -173,16 +203,22 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
   });
 
   const [count, setCount] = useState<1 | 2 | 3 | 4>(initialState?.count ?? 1);
-  const [content, setContent] = useState(initialState?.content ?? noteContent);
-  const [model, setModel] = useState(initialState?.model ?? 'gemini');
+  const [content, setContent] = useState(initialState?.content ?? noteText);
+  const [model, setModel] = useState(initialState?.model ?? lastUsed.model ?? 'gemini');
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [useCustomSeed, setUseCustomSeed] = useState(initialState?.useCustomSeed ?? false);
   const [customSeedValue, setCustomSeedValue] = useState<number | ''>(initialState?.customSeedValue ?? '');
 
   // 回存目前設定（生成或關閉時呼叫），供下次進入同一張便利貼還原
-  const persistState = () => onPersistState?.({ activeSkill, configs, count, model, content, useCustomSeed, customSeedValue });
+  const persistState = (cfgs: Record<SkillType, any> = configs) => {
+    writeLastUsed({ activeSkill, model });
+    // 標準字的參考圖太大，不存進便利貼
+    const saved = cfgs.typography ? { ...cfgs, typography: persistableTypography(cfgs.typography) } : cfgs;
+    onPersistState?.({ activeSkill, configs: saved, count, model, content, useCustomSeed, customSeedValue });
+  };
   // 關閉前先回存
   const handleClose = () => { persistState(); onClose(); };
+  const [isPlanningTypo, setIsPlanningTypo] = useState(false); // 標準字「幫我提案」規劃中
   const [isBrainstorming, setIsBrainstorming] = useState(false); // AI 發想子主題進行中（驅動輸入框動畫）
 
   const DESIGN_STYLE_CATEGORIES = [
@@ -274,24 +310,38 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
   // 能直接輸出透明 PNG 的模型：Nano Banana 3、Seedream 5.5、GPT Image 2.5／2.6
   const modelNativeAlpha = model === 'nano-banana-3' || atlasModelNativeAlpha(model);
 
-  const handleGenerateTypography = () => {
-    const cfg = configs.typography as TypographyConfig;
-    if (!cfg.text.trim()) {
-      showToast('⚠️ 請先輸入主文案');
-      return;
+  /**
+   * 標準字「生成 4 款」：
+   *  幫我想 → 文字模型依用途挑 4 個方向＋意象＋配色，再生成
+   *  我自己選 → 用自己挑的風格（不足 4 個自動補）
+   * 實際生成在 App（一次 4 張，各自一個風格），面板會關掉、結果在結果視窗裡延伸
+   */
+  const handleStartTypography = async () => {
+    if (isGenerating || isPlanningTypo) return;
+    const cfg = { ...TYPOGRAPHY_DEFAULT_CONFIG, ...(configs.typography as TypographyConfig), mode: 'single' as const, variantOf: '' };
+    if (!cfg.text.trim()) { showToast('⚠️ 請先輸入主文案'); return; }
+    let run: TypographyConfig = cfg;
+    if ((cfg.entry ?? 'auto') === 'auto') {
+      setIsPlanningTypo(true);
+      showToast(apiKey ? 'AI 正在想 4 個設計方向…' : '沒有 Gemini Key，改用預設方向');
+      try {
+        const plan = await planProposal(cfg, apiKey, []);
+        // 方向只用在這一次，不覆蓋「我自己選」挑好的風格
+        run = applyProposal({ ...cfg, refImage: undefined }, plan);
+      } finally {
+        setIsPlanningTypo(false);
+      }
     }
-    const prompt = compileTypographyPrompt(cfg, model, modelNativeAlpha);
-    // 透明：原生透明模型直接要 alpha；其他模型畫在純色底，進畫布後做亮度反混合。
-    // 純白／純黑底：交給既有的底板清理；原生透明的 Atlas 模型此時不能開 autoRemoveBg，否則會被送成透明。
-    const autoRemoveBg = cfg.background === 'transparent' || !atlasModelNativeAlpha(model);
-    const seedParam = useCustomSeed && customSeedValue !== '' ? Number(customSeedValue) : undefined;
-    persistState();
-    onGenerate(prompt, count, model, autoRemoveBg, aspectForTypography(cfg), '2K', undefined, undefined, undefined, seedParam);
+    persistState(configs);
+    onTypographyGenerate?.({ ...run, proposal: run.styleIds }, model);
   };
+
+  const typoCfg = (configs.typography ?? TYPOGRAPHY_DEFAULT_CONFIG) as TypographyConfig;
+  const typoCount = typoCfg.classicCount ?? 1;
 
   const handleGenerate = () => {
     if (isGenerating) return;
-    if (activeSkill === 'typography') return handleGenerateTypography();
+    if (activeSkill === 'typography') { void handleStartTypography(); return; }
     const prompt = buildSkillPrompt(activeSkill, content, { ...configs[activeSkill], nativeTransparency: atlasModelSupportsTransparency(model) }, referenceImages);
     const isSticker = activeSkill === 'sticker';
     const isIcon = activeSkill === 'icon';
@@ -467,8 +517,8 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
             />
           </div>)}
 
-          {/* 參考圖（與便利貼上的參考圖插槽同步，所有 skill 模式共用） */}
-          {onUpdateReferenceImages && (() => {
+          {/* 參考圖（與便利貼上的參考圖插槽同步，所有 skill 模式共用；標準字有自己的參考圖欄位） */}
+          {onUpdateReferenceImages && activeSkill !== 'typography' && (() => {
             const refs = Array.from(
               { length: NOTE_REFERENCE_LIMIT },
               (_, idx) => referenceImages?.[idx] ?? null,
@@ -663,7 +713,7 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
                       onClick={() => setIsModelDropdownOpen(v => !v)}
                       className="w-full flex items-center justify-between px-3.5 py-2.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl text-[13px] font-semibold text-[#1E293B] cursor-pointer hover:bg-[#F1F5F9] transition-all"
                     >
-                      <span className="truncate text-left mr-2">{selectedModelOpt.label}</span>
+                      <span className="truncate text-left mr-2">{selectedModelOpt.label}{activeSkill === 'typography' && TYPO_MODEL_HINT[selectedModelOpt.id] && <span className="ml-1.5 text-[11px] font-medium text-[#64748B]">{TYPO_MODEL_HINT[selectedModelOpt.id]}</span>}</span>
                       <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                         <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${selectedModelOpt.needsAtlas ? 'bg-indigo-50 text-indigo-600' : 'bg-purple-50 text-purple-600'}`}>
                           {selectedModelOpt.badge}
@@ -700,7 +750,7 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
                                   isSelected ? 'bg-[#F5F5F7] text-[#AF52DE] font-semibold' : 'text-[#1D1D1F] hover:bg-[#F5F5F7]'
                                 } ${isDisabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'} gap-3`}
                               >
-                                <span className="truncate">{opt.label}</span>
+                                <span className="truncate">{opt.label}{activeSkill === 'typography' && TYPO_MODEL_HINT[opt.id] && <span className="ml-1.5 text-[10.5px] font-medium text-[#64748B]">{TYPO_MODEL_HINT[opt.id]}</span>}</span>
                                 <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                                   <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${opt.needsAtlas ? 'bg-indigo-50 text-indigo-600' : 'bg-purple-50 text-purple-600'}`}>
                                     {opt.badge}
@@ -1795,6 +1845,22 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
 
         {/* 底部固定欄 (iOS Segmented Control & Premium Gradient 按鈕) */}
         <div className="px-6 py-4 border-t border-gray-100 bg-white/95 backdrop-blur-[12px] flex items-center justify-between gap-3 flex-shrink-0">
+          {activeSkill === 'typography' && typoCfg.entry === 'single' ? (
+            <div className="flex items-center gap-2">
+              <span className="text-[12px] font-semibold text-gray-700">張數</span>
+              <div className="qty-selector bg-[#F1F5F9] p-0.5 rounded-xl flex gap-0.5">
+                {([1, 2, 3, 4] as const).map(n => (
+                  <button key={n} type="button" aria-pressed={typoCount === n}
+                    onClick={() => setConfigs(prev => ({ ...prev, typography: { ...(prev.typography as TypographyConfig), classicCount: n } }))}
+                    className={`w-8 h-8 rounded-lg text-[13px] font-bold transition-all ${typoCount === n ? 'bg-white text-[#AF52DE] shadow-[0_2px_4px_rgba(0,0,0,0.05)]' : 'text-[#64748B] hover:text-[#1E293B]'}`}>
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : activeSkill === 'typography' ? (
+            <span className="text-[11px] text-gray-500 leading-snug">一次 4 張，每張一個方向<br />會花 4 張的生圖費用</span>
+          ) : (
           <div className="flex items-center gap-3">
             <span className="text-sm font-semibold text-gray-700">數量</span>
             <div className="qty-selector bg-[#F1F5F9] p-0.5 rounded-xl flex gap-0.5">
@@ -1813,13 +1879,14 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
               ))}
             </div>
           </div>
+          )}
           <button
             onClick={handleGenerate}
-            disabled={isGenerating}
+            disabled={isGenerating || isPlanningTypo}
             className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#AF52DE] to-[#5856D6] text-white font-bold text-[14px] shadow-[0_4px_12px_rgba(175,82,222,0.25)] hover:opacity-95 hover:shadow-[0_6px_16px_rgba(175,82,222,0.35)] hover:-translate-y-[0.5px] transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled:transform-none disabled:shadow-none"
           >
             <Icon name="auto_awesome" size={15} />
-            {isGenerating ? '生成中…' : `生成${currentSkill.name_zh}`}
+            {isPlanningTypo ? 'AI 正在想方向…' : isGenerating ? '生成中…' : activeSkill === 'typography' ? (typoCfg.entry === 'single' ? `生成 ${typoCount} 張${typoCfg.classicMode === 'board2x2' ? '提案板' : ''}` : '生成 4 款') : `生成${currentSkill.name_zh}`}
           </button>
         </div>
       </div>

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>標準字設計｜26 款造字對照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f3f0;color:#20211d;font:15px/1.55 system-ui,"PingFang TC",sans-serif}
+main{max-width:1290px;margin:0 auto;padding:30px 34px}header,.controls,figcaption,.statement{display:flex;align-items:center;justify-content:space-between;gap:14px}
+header{border-top:3px solid #20211d;padding:17px 0;border-bottom:1px solid #c6c6c0}h1{font-size:23px;margin:0}h2{font-size:clamp(30px,3vw,46px);margin:0;letter-spacing:.04em}small{font-size:14px;color:#60605a}
+.work{display:grid;grid-template-columns:238px 1fr;gap:34px;margin-top:24px}
+nav{max-height:calc(100vh - 145px);overflow:auto;scrollbar-width:thin;padding-right:10px}
+button,select{cursor:pointer;color:inherit;font:inherit;border:1px solid #c5c5bf;background:transparent;padding:7px 14px;border-radius:5px}
+button:hover,select:hover{background:#e6e5de}button:focus-visible,select:focus-visible{outline:3px solid #8366c7}
+nav button{display:flex;align-items:center;gap:13px;width:100%;border:0;border-radius:0;border-bottom:1px solid #d7d7d1;padding:9px 8px;text-align:left}
+nav span,#counter{font-variant-numeric:tabular-nums;font-size:13px}nav span{opacity:.65}
+nav button[aria-current=true]{background:#292a26;color:white}
+.controls{justify-content:start}.controls button{padding:5px 11px}#counter{margin-left:auto}
+.statement{margin:8px 0 20px;align-items:baseline;flex-wrap:wrap;gap:0}.statement p{margin:0;color:#55564f}
+#pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+figure{margin:0}img{display:block;width:100%;object-fit:contain;background:white;aspect-ratio:1}
+figcaption{font-weight:650;font-size:17px;border-top:2px solid;padding:8px 0}figcaption small{font-size:12px;font-weight:400}
+footer{color:#676861;border-top:1px solid #ccc;margin-top:24px;padding-top:15px;font-size:13px}
+select{display:none}
+@media(max-width:830px){.work{display:block;margin-top:14px}nav,#style{display:none}select{display:block;max-width:52vw}main{padding:14px}header{flex-wrap:wrap;gap:3px}h1{font-size:19px}.controls{gap:6px}.statement{display:block;margin:16px 0}#pair{gap:9px}figcaption{font-size:14px;display:block}figcaption small{display:block}}
+@media(max-width:520px){#pair{grid-template-columns:1fr}img{max-height:36vh}figcaption{display:flex}#counter{display:none}.controls{justify-content:space-between}}
+</style>
+<main>
+<header><h1>標準字設計　26 款造字對照</h1><small>2026.12.15　／　繁體中文</small></header>
+<div class="work">
+<nav aria-label="選擇風格"></nav>
+<section>
+<div class="controls">
+<select aria-label="選擇風格"></select><b id="style"></b><span id="counter"></span><button id="prev">上一款</button><button id="next">下一款</button>
+</div>
+<div class="statement" aria-live="polite"><h2></h2><p></p></div>
+<div id="pair">
+<figure><figcaption>Nano Banana 3 <small>兩張擇一</small></figcaption><img id="nb" alt=""></figure>
+<figure><figcaption>Seedream 5.5 <small>單張生成</small></figcaption><img id="seed" alt=""></figure>
+</div>
+<footer>兩邊使用相同的文案、底色與造字方向，均未附參考圖。Nano Banana 3 使用英文規則，Seedream 5.5 使用中文規則。縮圖統一為 384 × 384。用左右方向鍵切換風格。</footer>
+</section>
+</div></main>
+<script>
+const styles=[{"id":"minimal-sans","name":"極簡無襯線","sampleText":"白晝","desc":"橫畫隔空相接，開口沿同一條軸線對齊"},{"id":"cut-corner","name":"切角粗黑","sampleText":"鋒面","desc":"斜切粗筆，兩字凹凸咬合成燕尾榫"},{"id":"block-unit","name":"方塊字塊","sampleText":"合而為一","desc":"相鄰字共用豎牆，字內留白連成窄巷"},{"id":"geo-monoline","name":"幾何單線","sampleText":"日月軌道","desc":"直線與半圓相切，字間共用一段圓弧"},{"id":"motif-swap","name":"意象筆畫替換","sampleText":"山茶花","desc":"把點與部首化成意象，讓圖形接續筆路"},{"id":"negative-cut","name":"斷筆負空間","sampleText":"光隙","desc":"用貫穿字縫的斜切口刻出另一道筆畫"},{"id":"inline","name":"內線字","sampleText":"環線","desc":"雙軌轉彎，內側細縫穿過相鄰兩字"},{"id":"pixel-grid","name":"像素格","sampleText":"像素冒險","desc":"點縮成單格，階梯撇捺共用一排像素"},{"id":"mincho-dot","name":"明朝重構","sampleText":"花樣年華","desc":"細橫與厚豎交錯，弧形長捺托住鄰字"},{"id":"hairline-song","name":"極細宋體","sampleText":"山川之間","desc":"高瘦字身配細三角收筆，長弧穿入字間留白"},{"id":"neo-chinese","name":"新中式印章","sampleText":"山水印","desc":"方折篆線迴繞，共用邊界圍出迷宮"},{"id":"brush-run","name":"行草毛筆","sampleText":"山海經","desc":"逆鋒壓入，撇捺提成跨字牽絲"},{"id":"brush-modern","name":"現代筆刷","sampleText":"破浪","desc":"斜掃寬橫，收筆像撕開的長鋒"},{"id":"signature","name":"簽名連筆","sampleText":"林之夏","desc":"末筆回繞接起筆，字腹留出長環"},{"id":"marker-hand","name":"手寫麥克筆","sampleText":"放學見","desc":"短橫有高低，歪斜口框露出一角"},{"id":"rounded-pop","name":"圓體普普","sampleText":"軟糖派對","desc":"上下錯位咬合，胖弧捲圈接進下一字"},{"id":"bubble-cartoon","name":"膨脹卡通","sampleText":"泡泡星球","desc":"筆端膨成圓瓣，字縫擠出月牙缺口"},{"id":"jelly-3d","name":"3D 果凍玻璃","sampleText":"水晶糖","desc":"圓柱交融，鉤向內凹成水滴孔"},{"id":"inflated-3d","name":"3D 充氣","sampleText":"歡樂氣球","desc":"寬窄氣囊交疊，折處收腰再鼓起"},{"id":"neon-glow","name":"霓虹燈管","sampleText":"深夜食堂","desc":"彎管跨字串接，交叉處錯開斷口"},{"id":"mecha-sharp","name":"機甲尖銳","sampleText":"鋼翼","desc":"懸挑長橫插入鄰字，轉角錯開露出狹縫"},{"id":"circuit","name":"電路線路","sampleText":"電流迴路","desc":"折線繞過交點，筆端接成中空節點"},{"id":"showa-retro","name":"昭和復古","sampleText":"喫茶時光","desc":"寬橫兩端上翹，捲尾兜住下一字"},{"id":"art-deco","name":"裝飾藝術","sampleText":"銀河舞廳","desc":"三層階梯折角，雙豎夾出拱門"},{"id":"promo-italic","name":"促銷斜體","sampleText":"年終大促","desc":"楔形豎筆前傾，共用粗橫直衝箭形收筆"},{"id":"sticker-outline","name":"貼紙厚描邊","sampleText":"限時開搶","desc":"短橫翹起，字腳交疊成連續波浪"}];
+const el=q=>document.querySelector(q)
+const menu=el('nav'), select=el('select')
+const pad=n=>String(n).padStart(2,'0')
+let index=0
+function show(i){
+ index=(i+styles.length)%styles.length
+ const {id,name,desc,sampleText}=styles[index]
+ el('h2').textContent=sampleText
+ el('.statement p').textContent=desc
+ el('#style').textContent=name
+ el('#counter').textContent=pad(index+1)+' / '+styles.length
+ el('#nb').src=(location.protocol==='file:'?'../../../../public':'')+'/typography/thumbs/generic/'+id+'.webp'
+ el('#seed').src='./seedream-5.5/'+id+'.webp'
+ el('#nb').alt='Nano Banana 3　'+sampleText
+ el('#seed').alt='Seedream 5.5　'+sampleText
+ select.selectedIndex=index
+ Array.from(menu.children).forEach((btn,n)=>btn.setAttribute('aria-current',String(n===index)))
+ const b=menu.children[index]
+ if(b.offsetTop-menu.offsetTop<menu.scrollTop||b.offsetTop-menu.offsetTop+b.offsetHeight>menu.scrollTop+menu.clientHeight)menu.scrollTop=b.offsetTop-menu.offsetTop-menu.clientHeight/2
+}
+styles.forEach((s,i)=>{
+ const b=document.createElement('button')
+ const n=document.createElement('span')
+ n.textContent=pad(i+1)
+ b.append(n,s.name)
+ b.onclick=()=>show(i)
+ menu.append(b)
+ select.add(new Option(s.name))
+})
+select.onchange=()=>show(select.selectedIndex)
+el('#prev').onclick=()=>show(index-1)
+el('#next').onclick=()=>show(index+1)
+addEventListener('keydown',e=>{
+ if(e.target===select||e.altKey||e.ctrlKey||e.metaKey)return
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();show(index+(e.key==='ArrowLeft'?-1:1))}
+})
+show(0)
+</script>
+</html>

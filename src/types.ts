@@ -26,6 +26,8 @@ interface BaseElement {
 export interface NoteElement extends BaseElement {
   type: 'note';
   content: string;
+  /** 設計大師在這張便利貼上的設定（分頁、模型、各技能選項、上次提案），跟畫布一起保存 */
+  designMaster?: Record<string, any>;
   color: string;
   textAlign?: 'left' | 'center' | 'right';
   /**
@@ -112,6 +114,8 @@ export interface FrameElement extends BaseElement {
 export interface TextElement extends BaseElement {
   type: 'text';
   text: string;
+  /** 設計大師設定（同 NoteElement.designMaster） */
+  designMaster?: Record<string, any>;
   fontFamily: string;
   fontSize: number;
   color: string;

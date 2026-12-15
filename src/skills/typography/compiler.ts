@@ -1,13 +1,8 @@
-// 標準字設計：六層提示詞編譯器（純函式）
-//
-// 六層：1 文案鎖 → 2 骨架 → 3 筆畫改造＋Anti-System-Font → 4 材質光影 → 5 排版與副標 → 6 背景與負向
-// 依模型族群組裝：
-//   Seedream／Qwen／GPT → 整段中文（DNA 卡直接帶讚過的原句）
-//   Nano Banana 3／Gemini／FLUX → 英文結構描述＋逐字拆列
-
+// 標準字設計：造字規則 → 造字自由度 → 文案與排版 → 外觀 → 背景 → 排除。
 import { glyphLockEn, glyphLockZh, glyphList, splitLines, LANG_LABEL, type TypographyLang } from './glyphLock';
-import { TYPOGRAPHY_STYLES, DEFAULT_BOARD_FILL, type TypographyBackground, type TypographyModelFamily, type TypographyStyle } from './styles';
-import { DNA_CARDS } from './dnaCards';
+import { TYPOGRAPHY_STYLES, genericThumbUrl, type SampleVersion, DEFAULT_BOARD_FILL, type TypographyBackground, type TypographyModelFamily, type TypographyStyle } from './styles';
+import { techniqueRules } from './techniques';
+import { DNA_CARDS, DNA_THUMBS, likedThumbUrl } from './dnaCards';
 
 export type TypographyMode = 'single' | 'board2x2';
 export type TypographyLayout = 'horizontal' | 'vertical';
@@ -18,12 +13,37 @@ export interface TypographyConfig {
     subText: string;
     subLang: TypographyLang;
     styleIds: string[];
+    /** 手選風格的範例版本，以風格編號記住，調整順序不影響選擇。 */
+    sampleVersions?: Record<string, SampleVersion>;
     mode: TypographyMode;
     background: TypographyBackground;
     layout: TypographyLayout;
     motifs: string;
     mainColor: string;
     accentColor: string;
+    /** 「幫我提案」用：用途（USAGE_PRESETS 的 id）與一句話描述 */
+    usage: string;
+    brief: string;
+    /** 微調補充（粗一點、細一點…），會附在提示詞後面 */
+    note: string;
+    /** 有值時：2×2 四格都是這個風格的變化（「再來 4 張類似的」） */
+    variantOf: string;
+    /** 上一次提案的 4 個風格（依結果順序） */
+    proposal: string[];
+    /** 起手式：幫我想（用途＋一句話，AI 挑風格）／我自己選（自己挑風格＋手法＋參考圖）／指定一款（單一風格，沿用最早的提示詞組法） */
+    entry: 'auto' | 'manual' | 'single';
+    /** 「指定一款」選的風格（與「我自己選」分開記；單張用第一個，提案板最多 4 個） */
+    classicStyleIds?: string[];
+    /** 「指定一款」出圖方式：單張／2×2 提案板（一張圖四格四種風格） */
+    classicMode?: TypographyMode;
+    /** 「指定一款」一次生成幾張（預設 1） */
+    classicCount?: 1 | 2 | 3 | 4;
+    /** 手動選擇的造字手法，空陣列沿用風格本身的規則 */
+    techniques: string[];
+    /** 當次提案每款各自的手法，不寫回手動設定 */
+    proposalTechniques?: string[][];
+    /** 使用者上傳的參考圖（只放記憶體，不存進便利貼） */
+    refImage?: string;
 }
 
 export const TYPOGRAPHY_DEFAULT_CONFIG: TypographyConfig = {
@@ -31,14 +51,28 @@ export const TYPOGRAPHY_DEFAULT_CONFIG: TypographyConfig = {
     lang: 'zh-Hant',
     subText: '',
     subLang: 'en',
-    styleIds: ['dna-shared-ligature'],
+    styleIds: [],
+    sampleVersions: {},
     mode: 'single',
     background: 'transparent',
     layout: 'horizontal',
     motifs: '',
     mainColor: '',
     accentColor: '',
+    usage: 'brand',
+    brief: '',
+    note: '',
+    variantOf: '',
+    proposal: [],
+    entry: 'auto',
+    techniques: [],
 };
+
+/** 存進便利貼前拿掉暫存欄位（參考圖太大） */
+export function persistableTypography(cfg: TypographyConfig): TypographyConfig {
+    const { refImage: _drop, proposalTechniques: _directions, ...rest } = cfg;
+    return rest;
+}
 
 /** DNA 卡在前、通用卡在後 */
 export const ALL_TYPOGRAPHY_STYLES: TypographyStyle[] = [...DNA_CARDS, ...TYPOGRAPHY_STYLES];
@@ -58,14 +92,14 @@ export function modelFamily(model: string): TypographyModelFamily {
     return 'gemini';
 }
 
-const usesChinesePrompt = (f: TypographyModelFamily) => f === 'seedream' || f === 'qwen' || f === 'gpt';
+export const usesChinesePrompt = (f: TypographyModelFamily) => f === 'seedream' || f === 'qwen' || f === 'gpt';
 
 // ── 背景：這些句子同時是 App 放圖後處理的辨識依據，不要改字 ──
 /** 不支援原生透明時，先畫在純色底上，放進畫布後做亮度反混合 */
 export const LUMA_PLATE_ZH = { black: '背景為完全均勻的純黑色平塗底（#000000）', white: '背景為完全均勻的純白色平塗底（#FFFFFF）' };
 export const LUMA_PLATE_EN = { black: 'a perfectly uniform flat pure black (#000000) backdrop', white: 'a perfectly uniform flat pure white (#FFFFFF) backdrop' };
 /** 保留不透明底板：沿用既有的純色底辨識字串（App 會清掉紙紋髒污） */
-const SOLID_PLATE = {
+export const SOLID_PLATE = {
     white: 'Background: Strictly isolated on a solid, uniform, 100% pure white background',
     black: 'Background: Strictly isolated on a solid, uniform, 100% pure black background',
 };
@@ -89,6 +123,8 @@ function hexLuminance(hex: string): number | null {
 export function resolveStyles(cfg: TypographyConfig): TypographyStyle[] {
     const picked = cfg.styleIds.map(getTypographyStyle).filter((s): s is TypographyStyle => !!s);
     if (cfg.mode === 'single') return picked.slice(0, 1).length ? picked.slice(0, 1) : [DNA_CARDS[0]];
+    const variant = cfg.variantOf ? getTypographyStyle(cfg.variantOf) : undefined;
+    if (variant) return [variant, variant, variant, variant];
     const out = picked.slice(0, 4);
     for (const id of [...DNA_CARDS.map(d => d.id), ...DEFAULT_BOARD_FILL]) {
         if (out.length >= 4) break;
@@ -96,22 +132,6 @@ export function resolveStyles(cfg: TypographyConfig): TypographyStyle[] {
         if (s && !out.includes(s) && s.langs.includes(cfg.lang)) out.push(s);
     }
     return out;
-}
-
-/** 這組設定在選定模型上的提醒（例：共享借代只有 NB3 做得到） */
-export function modelWarnings(cfg: TypographyConfig, model: string): string[] {
-    const fam = modelFamily(model);
-    const out: string[] = [];
-    for (const s of resolveStyles(cfg)) {
-        if (s.bestModels && fam !== 'gemini' && !s.bestModels.includes(fam)) {
-            out.push(`「${s.name}」建議用 ${s.bestModels.map(b => ({ nb3: 'Nano Banana 3', seedream: 'Seedream', qwen: 'Qwen', gpt: 'GPT Image', flux: 'FLUX', gemini: 'Gemini' })[b]).join('／')}`);
-        }
-        if (!s.langs.includes(cfg.lang)) out.push(`「${s.name}」較適合中日文`);
-    }
-    if (cfg.lang === 'zh-Hant' && fam !== 'nb3' && /[綠氣讀團廣鐵圖樂戀櫻濱澤龍黑發單戰對歲實當點燈經驛舊藥價賣從傳圓壓齒鹽劍變戲觀歡齊錢豐邊鄉醫藝譯獨營榮縣處檢險驗續澀爭蟲與歷曆溫輕遲]/.test(cfg.text)) {
-        out.push('文案含易錯繁體字，Seedream／Qwen 實測常畫成日文字形，NB3 最穩');
-    }
-    return Array.from(new Set(out));
 }
 
 export function aspectForTypography(cfg: TypographyConfig): string {
@@ -122,8 +142,18 @@ export function aspectForTypography(cfg: TypographyConfig): string {
 
 // ───────────────────────── 中文組裝 ─────────────────────────
 
-function lineSpecZh(cfg: TypographyConfig): string {
+/** 圓體普普的短句分成兩行交錯。手動換行、直排和英文保持原樣。 */
+function letteringLines(cfg: TypographyConfig, styleId?: string): string[] {
     const lines = splitLines(cfg.text);
+    if (styleId !== 'rounded-pop' || cfg.layout !== 'horizontal' || cfg.lang === 'en' || lines.length !== 1) return lines;
+    const chars = Array.from(lines[0].replace(/\s/g, ''));
+    if (chars.length < 4 || chars.length > 6) return lines;
+    const mid = Math.ceil(chars.length / 2);
+    return [chars.slice(0, mid).join(''), chars.slice(mid).join('')];
+}
+
+function lineSpecZh(cfg: TypographyConfig, styleId?: string): string {
+    const lines = letteringLines(cfg, styleId);
     if (cfg.layout === 'vertical') return '文字直排（由上而下）。';
     if (lines.length < 2) return '文字橫排。';
     return `分 ${lines.length} 行緊密排列：${lines.map((l, i) => `第 ${i + 1} 行「${l}」${glyphList(l, cfg.lang).length} ${cfg.lang === 'en' ? '個字母' : '字'}`).join('，')}。`;
@@ -135,20 +165,10 @@ function subtitleZh(cfg: TypographyConfig): string {
     return `搭配一行小字副標「${t}」（${LANG_LABEL[cfg.subLang]}，拼寫完全照寫），字級約主文字的五分之一，放在主文字下方，與主字標一起排版。除此之外不要出現任何其他文字。`;
 }
 
-function styleBlockZh(s: TypographyStyle, cfg: TypographyConfig): string {
-    const parts = [s.seedZh || `字體骨架：${s.skeleton.zh}。筆畫改造：${s.strokeMods.zh}。`];
-    if (s.seedZh && s.strokeMods.zh) parts.push(`筆畫改造重點：${s.strokeMods.zh}。`);
-    if (s.usesMotif && cfg.motifs.trim()) parts.push(`意象符號使用「${cfg.motifs.trim()}」，以極簡扁平幾何形自然長進筆畫，替換後每個字仍清楚可讀。`);
-    parts.push(s.effects ? `材質光影：${s.effects.zh}。` : '純平面扁平化向量風格，平塗色塊，無漸層、無陰影、無立體效果，邊緣平滑銳利。');
-    return parts.join('');
-}
-
-const ANTI_SYSTEM_FONT_ZH = '這是原創標準字設計，不能只是現成電腦字體加特效：禁止直接使用思源黑體、思源宋體、微軟正黑體、明朝體等電腦現成字體，禁止等大方塊、等距排列的電腦排字感；必須有具體的筆畫結構改造。';
-
 function colorZh(cfg: TypographyConfig): string {
     const main = cfg.mainColor.trim(), acc = cfg.accentColor.trim();
     if (!main && !acc) return cfg.background === 'transparent' ? '配色由設計決定，但字標在白色與深色背景上都要清楚。' : '';
-    return `配色：主色 ${main || '自選'}${acc ? `，點綴色 ${acc}（只用在少數筆畫或符號）` : ''}。`;
+    return `指定配色優先：主色 ${main || '自選'}${acc ? `，點綴色 ${acc}（只用在少數筆畫或符號）` : ''}。`;
 }
 
 function backgroundZh(cfg: TypographyConfig, nativeAlpha: boolean, plate: 'black' | 'white'): string {
@@ -158,32 +178,16 @@ function backgroundZh(cfg: TypographyConfig, nativeAlpha: boolean, plate: 'black
     return `只有字標本身，${LUMA_PLATE_ZH[plate]}，沒有任何紋理、漸層、雜點、邊框或陰影，字標與背景之間界線乾淨。`;
 }
 
-const NEGATIVE_ZH = '排除：錯字、簡體字、多餘文字、亂碼、浮水印、簽名、邊框、樣機、實物照片、雜亂背景。';
+/** 「再來 4 張類似的」四格的變化方向（與格子順序一致） */
+export const VARIANT_ZH = ['最接近原風格的標準版', '相鄰字共用一條主筆，讓輪廓緊密咬合', '拉長一筆跨過字界，讓其他筆畫退開留白', '簡化重複部件，讓大小不同的字上下交錯'];
+const VARIANT_EN = ['the closest, standard take on the style', 'interlock two adjacent forms with a single shared main stroke', 'extend one stroke across a glyph boundary and clear space around it', 'simplify recurring components and stagger large and small forms'];
 
-function compileZh(cfg: TypographyConfig, styles: TypographyStyle[], nativeAlpha: boolean): string {
-    const plate = pickLumaPlate(cfg, styles);
-    const textLock = glyphLockZh(cfg.text.replace(/\n+/g, ' '), cfg.lang) + lineSpecZh(cfg);
-    const head = cfg.mode === 'board2x2'
-        ? `原創標準字提案板：2×2 四格，四個方案都是同一組文案的不同設計方向。四格之間保留大量留白，沒有分隔線、格號、標題或說明文字，每格只有一個置中的字標。${textLock}`
-        : `原創創意字體設計 LOGO（標準字），畫面置中、四周保留充足留白。${textLock}`;
-    const body = cfg.mode === 'board2x2'
-        ? styles.map((s, i) => `【${['左上', '右上', '左下', '右下'][i]}】${s.name}：${styleBlockZh(s, cfg)}`).join('\n')
-        : styleBlockZh(styles[0], cfg);
-    return [
-        head,
-        subtitleZh(cfg),
-        body,
-        ANTI_SYSTEM_FONT_ZH,
-        colorZh(cfg),
-        backgroundZh(cfg, nativeAlpha, plate),
-        NEGATIVE_ZH,
-    ].filter(Boolean).join('\n');
-}
+const NEGATIVE_ZH = '排除：現成字型、等大方格排字、錯字、簡體字、多餘文字、亂碼、浮水印、簽名、邊框、樣機、實物照片、雜亂背景。';
 
 // ───────────────────────── 英文組裝 ─────────────────────────
 
-function lineSpecEn(cfg: TypographyConfig): string {
-    const lines = splitLines(cfg.text);
+function lineSpecEn(cfg: TypographyConfig, styleId?: string): string {
+    const lines = letteringLines(cfg, styleId);
     if (cfg.layout === 'vertical') return 'Set the characters vertically, top to bottom.';
     if (lines.length < 2) return 'Set the text on a single horizontal line.';
     return `Set it in ${lines.length} tightly stacked lines: ${lines.map((l, i) => `line ${i + 1} = 「${l}」 (${glyphList(l, cfg.lang).length} ${cfg.lang === 'en' ? 'letters' : 'characters'})`).join('; ')}.`;
@@ -195,20 +199,10 @@ function subtitleEn(cfg: TypographyConfig): string {
     return `Add one small secondary line 「${t}」 (${cfg.subLang === 'en' ? 'English' : cfg.subLang === 'ja' ? 'Japanese' : 'Traditional Chinese'}, copy it exactly) at about one fifth of the main size, placed under the logotype as part of the lockup. No other text anywhere.`;
 }
 
-function styleBlockEn(s: TypographyStyle, cfg: TypographyConfig): string {
-    const parts = [`Skeleton: ${s.skeleton.en}.`];
-    if (s.strokeMods.en) parts.push(`Stroke surgery: ${s.strokeMods.en}.`);
-    if (s.usesMotif && cfg.motifs.trim()) parts.push(`Motifs to weave into strokes: ${cfg.motifs.trim()} — as minimal flat geometric shapes; every character must stay readable.`);
-    parts.push(s.effects ? `Material & light: ${s.effects.en}.` : 'Pure flat vector look: solid fills, no gradients, no shadows, no 3D, crisp smooth edges.');
-    return parts.join(' ');
-}
-
-const ANTI_SYSTEM_FONT_EN = 'ANTI-SYSTEM-FONT RULE: this is an original custom logotype, not a stock font with effects. Do NOT use Source Han Sans / Noto Sans CJK, Source Han Serif, Microsoft JhengHei, Mincho or any other computer font, and do NOT set the characters as equal-sized boxes with even spacing. The stroke structure itself must be redesigned as described.';
-
 function colorEn(cfg: TypographyConfig): string {
     const main = cfg.mainColor.trim(), acc = cfg.accentColor.trim();
     if (!main && !acc) return cfg.background === 'transparent' ? 'Colours: designer’s choice, but the logotype must read clearly on both white and dark backgrounds.' : '';
-    return `Colours: main ${main || 'designer’s choice'}${acc ? `, accent ${acc} (only on a few strokes or symbols)` : ''}.`;
+    return `Override any default colours: main ${main || 'designer’s choice'}${acc ? `, accent ${acc} (only on a few strokes or symbols)` : ''}.`;
 }
 
 function backgroundEn(cfg: TypographyConfig, nativeAlpha: boolean, plate: 'black' | 'white'): string {
@@ -218,23 +212,44 @@ function backgroundEn(cfg: TypographyConfig, nativeAlpha: boolean, plate: 'black
     return `Output ONLY the lettering on ${LUMA_PLATE_EN[plate]} with no texture, gradient, noise, frame or shadow, and a clean edge between lettering and background.`;
 }
 
-function compileEn(cfg: TypographyConfig, styles: TypographyStyle[], nativeAlpha: boolean): string {
+const FREEDOM = {
+    zh: '從空白起稿，讓主筆越過原本的字框，依疏密調整部件比例。保留辨識字義的關鍵轉折，其餘接點可以移位、合併或斷開。只看單色輪廓就要能辨認這套造字手法。',
+    en: 'Draw from scratch. Let dominant strokes cross character boundaries and redistribute space between components. Preserve identifying turns but relocate, merge or interrupt other junctions. Make the construction unmistakable in silhouette alone.',
+};
+const NEGATIVE_EN = 'Avoid stock type, evenly typeset boxes, typos, Simplified Chinese, extra words, gibberish, watermarks, signatures, borders, mockups, photos and busy backgrounds.';
+
+function compile(cfg: TypographyConfig, styles: TypographyStyle[], nativeAlpha: boolean, zh: boolean, styleRef = false): string {
+    const lang = zh ? 'zh' : 'en';
     const plate = pickLumaPlate(cfg, styles);
-    const head = cfg.mode === 'board2x2'
-        ? 'Original logotype proposal sheet: a 2×2 grid of four design directions for the SAME text. Generous empty space between cells, no divider lines, no numbers, no captions — each cell holds exactly one centred logotype.'
-        : 'Original custom logotype (wordmark) design, centred with generous margins.';
-    const body = cfg.mode === 'board2x2'
-        ? styles.map((s, i) => `[${['Top-left', 'Top-right', 'Bottom-left', 'Bottom-right'][i]} — ${s.name}] ${styleBlockEn(s, cfg)}`).join('\n')
-        : styleBlockEn(styles[0], cfg);
+    const board = cfg.mode === 'board2x2';
+    const cells = zh ? ['左上', '右上', '左下', '右下'] : ['Top left', 'Top right', 'Bottom left', 'Bottom right'];
+    const prefix = (i: number) => board ? `[${cells[i]}] ` : '';
+    const text = cfg.text.replace(/\n+/g, ' ');
+    const motif = cfg.motifs.trim();
+    const layout = board
+        ? (zh ? '同一文案做成四格提案，排成兩列兩欄。各格置中，格間留白，不加格線或標籤。' : 'Four centred wordmarks for the same copy in a 2×2 grid with clear gaps, no dividers or labels.')
+        : (zh ? '單一原創字標置中，四周留白。' : 'One centred original wordmark with clear margins.');
     return [
-        head,
-        `TEXT LOCK: ${glyphLockEn(cfg.text.replace(/\n+/g, ' '), cfg.lang)} ${lineSpecEn(cfg)}`,
-        subtitleEn(cfg),
-        body,
-        ANTI_SYSTEM_FONT_EN,
-        colorEn(cfg),
-        backgroundEn(cfg, nativeAlpha, plate),
-        'Avoid: typos, Simplified Chinese, extra words, gibberish, watermark, signature, border, mockup, photo, busy background.',
+        ...styles.map((s, i) => prefix(i) + s.construction[lang] + (board && cfg.variantOf ? ' ' + (zh ? VARIANT_ZH : VARIANT_EN)[i] : '')),
+        techniqueRules(cfg.techniques ?? [], lang),
+        motif && (cfg.techniques?.includes('motif') || styles.some(s => s.usesMotif)) && (zh ? `將${motif}融入原有筆畫，保留辨識特徵。` : `Integrate ${motif} into existing strokes, keeping them recognisable.`),
+        cfg.refImage && (zh ? USER_REF_ZH : USER_REF_EN),
+        styleRef && (zh
+            ? '只參考範例的筆畫變形與連接方式。依指定文案重新造字，不沿用範例的文字、圖案、構圖或配色。'
+            : 'Study only how the reference transforms and joins strokes. Invent new forms for the locked text. Do not copy any lettering, symbols, composition or colours from the reference.'),
+        FREEDOM[lang],
+        layout,
+        zh ? glyphLockZh(text, cfg.lang) + lineSpecZh(cfg, board ? undefined : styles[0].id) : `TEXT LOCK: ${glyphLockEn(text, cfg.lang)} ${lineSpecEn(cfg, board ? undefined : styles[0].id)}`,
+        zh ? subtitleZh(cfg) : subtitleEn(cfg),
+        ...styles.map((s, i) => {
+            const flat = s.flat ? (zh ? '平塗，無漸層、陰影或立體效果。' : 'Flat fills, no gradients, shadows or depth.') : '';
+            const finish = [s.finish?.[lang], flat].filter(Boolean).join(' ');
+            return finish && prefix(i) + (zh ? '外觀：' : 'Finish: ') + finish;
+        }),
+        zh ? colorZh(cfg) : colorEn(cfg),
+        cfg.note?.trim() && (zh ? `補充要求：${cfg.note.trim()}。` : `User direction: ${cfg.note.trim()}.`),
+        zh ? backgroundZh(cfg, nativeAlpha, plate) : backgroundEn(cfg, nativeAlpha, plate),
+        zh ? NEGATIVE_ZH : NEGATIVE_EN,
     ].filter(Boolean).join('\n');
 }
 
@@ -245,5 +260,98 @@ function compileEn(cfg: TypographyConfig, styles: TypographyStyle[], nativeAlpha
 export function compileTypographyPrompt(cfg: TypographyConfig, model: string, nativeAlpha: boolean): string {
     const styles = resolveStyles(cfg);
     const fam = modelFamily(model);
-    return usesChinesePrompt(fam) ? compileZh(cfg, styles, nativeAlpha) : compileEn(cfg, styles, nativeAlpha);
+    return compile(cfg, styles, nativeAlpha, usesChinesePrompt(fam));
+}
+
+// ───────────────────────── 4 款／拿圖延伸 ─────────────────────────
+
+/** 一次生成裡的一張：prompt＋要不要帶參考圖 */
+export interface TypographyJob {
+    prompt: string;
+    /** 使用者上傳圖、選中的結果，或風格縮圖 */
+    ref?: 'user' | 'pick' | 'style';
+    styleRefUrl?: string;
+    /** 這張是哪個風格（結果視窗延伸時沿用） */
+    styleId: string;
+}
+
+const USER_REF_ZH = '附上的參考圖是使用者提供的字體參考：參考它的筆畫特徵、氣質與質感，但要依造字規則重新設計，不要照抄參考圖裡的文字或構圖。';
+const USER_REF_EN = 'The attached image is a lettering reference supplied by the user: borrow its stroke character, mood and finish, but redesign according to the construction rules — do NOT copy its text or layout.';
+
+/** 「生成 4 款」：4 個風格各出一張完整單張（不再拼成 2×2） */
+export function compileProposalJobs(cfg: TypographyConfig, model: string, nativeAlpha: boolean): TypographyJob[] {
+    const styles = resolveStyles({ ...cfg, mode: 'board2x2', variantOf: '' });
+    const family = modelFamily(model);
+    const zh = usesChinesePrompt(family);
+    return styles.map((s, i) => {
+        const one: TypographyConfig = {
+            ...cfg, mode: 'single', variantOf: '', styleIds: [s.id],
+            techniques: cfg.proposalTechniques?.[i] ?? cfg.techniques,
+        };
+        // 手動指定的通用風格沿用所選範例。自動補齊及 AI 提案維持原本的帶圖規則。
+        const manualSample = cfg.entry === 'manual' && !cfg.proposalTechniques
+            && cfg.styleIds.includes(s.id) && s.sampleText;
+        let styleRefUrl: string | undefined;
+        if (!cfg.refImage) {
+            if (manualSample) styleRefUrl = genericThumbUrl(s.id, cfg.sampleVersions?.[s.id]);
+            else if (family === 'nb3') styleRefUrl = s.dna ? likedThumbUrl(DNA_THUMBS[s.dna][0]) : s.referenceThumb;
+        }
+        return {
+            prompt: compile(one, [s], nativeAlpha, zh, !!styleRefUrl),
+            ref: cfg.refImage ? 'user' : styleRefUrl ? 'style' : undefined,
+            styleRefUrl, styleId: s.id,
+        };
+    });
+}
+
+export type RefineKind = 'hd' | 'variants' | 'tweak';
+
+/** 同款變化的 4 個方向（第 1 張保持原設計） */
+export const REFINE_VARIANTS_ZH = ['保持原設計，只把比例與細節修得更好', ...VARIANT_ZH.slice(1)];
+const REFINE_VARIANTS_EN = ['keep the design as is, only refine proportions and details', ...VARIANT_EN.slice(1)];
+
+/**
+ * 拿選中的那張延伸：參考圖就是設計本身，提示詞只說「保留什麼、改什麼」。
+ * @param changes tweak 用：使用者要改的地方（中文句子）
+ */
+/** @param boardCell 參考圖是 2×2 提案板時，要延伸的那一格（0 左上、1 右上、2 左下、3 右下） */
+export function compileRefineJobs(cfg: TypographyConfig, model: string, nativeAlpha: boolean, kind: RefineKind, styleId: string, changes: string[] = [], boardCell?: number): TypographyJob[] {
+    const zh = usesChinesePrompt(modelFamily(model));
+    const style = getTypographyStyle(styleId);
+    const plate = pickLumaPlate(cfg, style ? [style] : []);
+    const colorKept = !changes.some(c => c.includes('配色'));
+    const build = (task: string) => zh
+        ? [
+            '附上的參考圖是使用者選定的原創標準字設計。依照下方要求修改指定部分，其餘保留原作的筆畫特色' + (colorKept ? '與配色' : '') + '。',
+            boardCell !== undefined && `參考圖是 2×2 四格提案板：只取【${['左上', '右上', '左下', '右下'][boardCell]}】那一格的字標設計，做成畫面中唯一一個完整字標，其他三格完全忽略、不要出現。`,
+            task,
+            `文字內容必須是：${glyphLockZh(cfg.text.replace(/\n+/g, ' '), cfg.lang)}${lineSpecZh(cfg, styleId)}`,
+            subtitleZh(cfg),
+            colorKept ? '' : colorZh(cfg),
+            backgroundZh(cfg, nativeAlpha, plate),
+            NEGATIVE_ZH,
+        ].filter(Boolean).join('\n')
+        : [
+            'The attached image is the original logotype the user picked. Apply the requested edits to the indicated parts. Otherwise preserve its distinctive stroke treatment' + (colorKept ? ' and colours' : '') + '.',
+            boardCell !== undefined && `The reference is a 2×2 proposal sheet: use ONLY the ${['top-left', 'top-right', 'bottom-left', 'bottom-right'][boardCell]} logotype and turn it into the single complete logotype in the image. Ignore the other three cells completely.`,
+            task,
+            `TEXT LOCK: ${glyphLockEn(cfg.text.replace(/\n+/g, ' '), cfg.lang)} ${lineSpecEn(cfg, styleId)}`,
+            subtitleEn(cfg),
+            colorKept ? '' : colorEn(cfg),
+            backgroundEn(cfg, nativeAlpha, plate),
+            'Avoid: typos, Simplified Chinese, extra words, gibberish, watermark, signature, border, mockup, photo, busy background.',
+        ].filter(Boolean).join('\n');
+    if (kind === 'hd') {
+        return [{ ref: 'pick', styleId, prompt: build(zh
+            ? '把它重新繪製成高解析度完稿：邊緣乾淨銳利、筆畫粗細一致、細節更精緻。不要改變設計本身。'
+            : 'Redraw it as a high-resolution final: crisp clean edges, consistent stroke weights, refined details. Do NOT change the design.') }];
+    }
+    if (kind === 'variants') {
+        return (zh ? REFINE_VARIANTS_ZH : REFINE_VARIANTS_EN).map(v => ({ ref: 'pick' as const, styleId, prompt: build(zh
+            ? `在同一個設計的基礎上做一個變化版本：${v}。`
+            : `Make one variation of this same design: ${v}.`) }));
+    }
+    return [{ ref: 'pick', styleId, prompt: build(zh
+        ? `只做以下修改，其餘全部保持不變：${changes.join('；')}。`
+        : `Apply ONLY these changes (requested in Chinese), keep everything else identical: ${changes.join('; ')}.`) }];
 }

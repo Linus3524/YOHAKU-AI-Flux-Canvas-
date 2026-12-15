@@ -18,7 +18,7 @@ import { executeDynamicRemoval } from '../utils/DynamicBackgroundRemoval';
 import { DEFAULT_GPT_ADVANCED, type GptAdvancedOptions, atlasModelSupportsTransparency, atlasModelNativeAlpha, callAtlasImg2Img, callAtlasInpaint, atlasModelSupportsImg2Img, downloadImageAsBase64, type GptImageQuality, type AtlasGenerationModel } from '../utils/atlasImage';
 import { createGeminiClient, classifyAIError } from '../ai/geminiClient';
 import { prepareImageForGeneration, restoreTransparency } from '../ai/transparency';
-import { getGeminiImageCaps, geminiSupportsAspectRatio, GEMINI_IMAGE_MODEL } from '../ai/geminiImageModels';
+import { getGeminiImageCaps, geminiSupportsAspectRatio, geminiModelAcceptsSeed, GEMINI_IMAGE_MODEL } from '../ai/geminiImageModels';
 import { nb3NativeUpscale, nb3MaskEdit } from '../ai/pipelines/nanoBanana3';
 import { generateOneImage, type ImageEngineConfig } from '../ai/generateImage';
 import {
@@ -1824,7 +1824,94 @@ CONSTRAINTS:
         }
     }, [elements, setElements, showToast, setHasApiKey, apiKey, atlasApiKey, generationModelGlobal, imageModel, imageSize, withAtlasWaitToast, gptQuality]);
 
+    /**
+     * 多個「各自不同 prompt（可帶參考圖）」的生成一次跑完，結果一起進結果視窗。
+     * 標準字設計用：4 款各一個風格、或拿選中的那張當參考圖延伸。
+     * 不吃全域「圖片風格」設定，避免污染標準字提示詞。
+     */
+    const generateImageJobs = useCallback(async (
+        jobs: Array<{ prompt: string; refImage?: string }>,
+        opts: { model: string; geminiModel?: string; aspectRatio: string; imageSize?: '1K' | '2K' | '4K'; /** 要求模型直接給透明 */ transparent: boolean; /** 放進畫布後要不要走去背／亮度反混合 */ autoDebg: boolean },
+    ) => {
+        if (jobs.length === 0) return;
+        const isGemini = opts.model === 'gemini';
+        const effGeminiModel = opts.geminiModel || imageModel;
+        const nativeAlpha = isGemini ? !!getGeminiImageCaps(effGeminiModel)?.nativeTransparency : atlasModelNativeAlpha(opts.model);
+        if (!isGemini && !atlasApiKey) { showToast('請先在設定中輸入 Atlas Cloud Key 🔑'); return; }
+
+        // 參考圖：轉成 data URL；模型不能吃透明時先墊白底，免得透明區被當成黑色
+        const prepRef = async (src?: string): Promise<string | undefined> => {
+            if (!src) return undefined;
+            let s = src.startsWith('data:') ? src : await downloadImageAsBase64(src);
+            if (!s.startsWith('data:')) return undefined;
+            if (!nativeAlpha && await hasTransparency(s).catch(() => false)) {
+                s = await new Promise<string>((resolve) => {
+                    const img = new Image();
+                    img.onload = () => {
+                        const c = document.createElement('canvas');
+                        c.width = img.naturalWidth; c.height = img.naturalHeight;
+                        const ctx = c.getContext('2d')!;
+                        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height);
+                        ctx.drawImage(img, 0, 0);
+                        resolve(c.toDataURL('image/png'));
+                    };
+                    img.onerror = () => resolve(s);
+                    img.src = s;
+                });
+            }
+            return s;
+        };
+
+        const baseSeed = Math.floor(Math.random() * 2147483647);
+        setPendingAutoDebg(opts.autoDebg && !(!isGemini && nativeAlpha));
+        setPendingStickerBorder(null);
+        setGeneratingElementIds([]);
+        setIsGenerating(true);
+        setGeneratedImages(null);
+        try {
+            const runOne = async (job: { prompt: string; refImage?: string }, idx: number): Promise<string | null> => {
+                const ref = await prepRef(job.refImage);
+                if (isGemini) {
+                    if (!apiKey) throw new Error('MISSING_API_KEY');
+                    const parts: any[] = [];
+                    if (ref) {
+                        const [header, data] = ref.split(',');
+                        parts.push({ inlineData: { data, mimeType: header.match(/data:(.*);base64/)?.[1] || 'image/png' } });
+                    }
+                    parts.push({ text: job.prompt });
+                    return geminiGenerateImage(
+                        { parts, aspectRatio: opts.aspectRatio, imageSize: opts.imageSize, seed: geminiModelAcceptsSeed(effGeminiModel) ? baseSeed + idx : undefined, transparentBackground: opts.transparent && nativeAlpha },
+                        { apiKey, model: effGeminiModel },
+                    );
+                }
+                const imgs = await atlasBatch({
+                    prompt: job.prompt, count: 1, ratio: opts.aspectRatio, imageSize: opts.imageSize,
+                    seed: baseSeed + idx,
+                    transparentBackground: nativeAlpha && opts.transparent,
+                    refImage: ref,
+                }, { gptQuality, model: opts.model as AtlasGenerationModel, apiKey: atlasApiKey, wait: withAtlasWaitToast });
+                return imgs[0] ?? null;
+            };
+            const settled = await Promise.allSettled(jobs.map(runOne));
+            const ok: Array<{ src: string; idx: number }> = [];
+            settled.forEach((r, idx) => { if (r.status === 'fulfilled' && r.value) ok.push({ src: r.value, idx }); });
+            const failed = settled.length - ok.length;
+            if (ok.length === 0) {
+                const firstErr = settled.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
+                if (firstErr?.reason?.message === 'MISSING_API_KEY') { showToast('請先在設定中輸入 Gemini API Key 🔑'); return; }
+                showToast(`生成失敗：${firstErr?.reason?.message || '沒有收到圖片'}`);
+                return;
+            }
+            if (failed > 0) showToast(`有 ${failed} 張生成失敗，先顯示成功的 ${ok.length} 張`);
+            setGeneratedImages(ok.map(o => o.src));
+            setGeneratedImagesMetadata(ok.map(o => ({ seed: baseSeed + o.idx, model: isGemini ? 'gemini' : opts.model, prompt: jobs[o.idx].prompt })));
+        } finally {
+            setIsGenerating(false);
+        }
+    }, [apiKey, atlasApiKey, imageModel, gptQuality, showToast, withAtlasWaitToast]);
+
     return {
+        generateImageJobs,
         createAiClient,
         isGenerating,
         setIsGenerating,
