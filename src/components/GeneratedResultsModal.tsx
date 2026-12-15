@@ -2,6 +2,17 @@ import { useEffect, useState, type MutableRefObject } from 'react';
 import { TypographyResultPicker, resultLabel, type TypographyResultAction } from './TypographyResultPicker';
 import type { TypographyConfig } from '../skills/typography/compiler';
 
+export type ResultMeta = { prompt?: string; seed?: number; model?: string };
+
+/** 提示詞紀錄的純文字格式（複製與下載 .txt 共用） */
+export const formatResultMeta = (m?: ResultMeta) => [
+  m?.model ? `模型：${m.model}` : '',
+  m?.seed != null ? `Seed：${m.seed}` : '',
+  '',
+  '提示詞：',
+  m?.prompt || '（沒有記錄）',
+].filter((l, i) => l || i > 1).join('\n');
+
 export const GeneratedResultsModal = ({
   generatedImages,
   generatedImagesMetadata,
@@ -12,16 +23,22 @@ export const GeneratedResultsModal = ({
   typography,
 }: {
   generatedImages: string[];
-  generatedImagesMetadata?: { prompt?: string }[] | null;
+  generatedImagesMetadata?: ResultMeta[] | null;
   logoBgProcessedRef: MutableRefObject<string[] | null>;
   onClose: () => void;
   onAddToCanvas: (imageUrl: string) => void;
-  onDownload: (imageUrl: string) => void;
+  onDownload: (imageUrl: string, meta?: ResultMeta) => void;
   /** 標準字：選一張直接延伸 */
   typography?: { cfg: TypographyConfig; busy: boolean; classic?: boolean; board?: boolean; cellNames?: string[]; onAction: (a: TypographyResultAction) => void } | null;
 }) => {
   const [picked, setPicked] = useState(0);
-  useEffect(() => { setPicked(0); }, [generatedImages]);
+  const [infoIdx, setInfoIdx] = useState<number | null>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { setPicked(0); setInfoIdx(null); }, [generatedImages]);
+  const info = infoIdx != null ? generatedImagesMetadata?.[infoIdx] : undefined;
+  const copyInfo = async () => {
+    try { await navigator.clipboard.writeText(formatResultMeta(info)); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* 剪貼簿被擋就略過 */ }
+  };
   return (
   <div
     // 要蓋過工作區域設定（z-5000）等浮動面板
@@ -124,12 +141,18 @@ export const GeneratedResultsModal = ({
                   新增至畫布
                 </button>
                 <button
-                  onClick={() => onDownload(imgSrc)}
+                  onClick={() => onDownload(imgSrc, generatedImagesMetadata?.[index])}
                   className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium text-white active:scale-[0.98] transition-all"
                   style={{ background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.25)', backdropFilter: 'blur(4px)' }}
                 >
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                   下載
+                </button>
+                <button
+                  onClick={e => { e.stopPropagation(); setInfoIdx(infoIdx === index ? null : index); setCopied(false); }}
+                  className="w-full py-1.5 rounded-xl text-xs font-medium text-white/90 hover:text-white active:scale-[0.98] transition-all"
+                >
+                  {infoIdx === index ? '收起提示詞' : '查看提示詞與 Seed'}
                 </button>
               </div>
             </div>
@@ -137,6 +160,24 @@ export const GeneratedResultsModal = ({
           );
         })}
       </div>
+
+      {infoIdx != null && (
+        <div className="mt-4 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+          <div className="flex items-center justify-between gap-3 mb-2">
+            <div className="text-[13px] font-bold text-[#1E293B]">
+              {generatedImages.length > 1 ? `第 ${infoIdx + 1} 張的提示詞` : '提示詞'}
+              <span className="ml-2 font-normal text-[12px] text-[#64748B]">
+                {[info?.model, info?.seed != null ? `Seed ${info.seed}` : ''].filter(Boolean).join('・')}
+              </span>
+            </div>
+            <div className="flex gap-2 shrink-0">
+              <button onClick={() => void copyInfo()} className="px-3 py-1 rounded-lg text-[12px] font-medium bg-[#1E293B] text-white hover:bg-black">{copied ? '已複製' : '複製'}</button>
+              <button onClick={() => setInfoIdx(null)} className="px-3 py-1 rounded-lg text-[12px] font-medium text-[#475569] hover:bg-[#E2E8F0]">收起</button>
+            </div>
+          </div>
+          <pre className="whitespace-pre-wrap break-words text-[12px] leading-relaxed text-[#334155] max-h-48 overflow-y-auto font-sans">{info?.prompt || '這張沒有提示詞紀錄。'}</pre>
+        </div>
+      )}
 
       {typography && (
         <TypographyResultPicker cfg={typography.cfg} picked={picked} total={generatedImages.length} busy={typography.busy} classic={typography.classic} board={typography.board} cellNames={typography.cellNames} onAction={typography.onAction} />

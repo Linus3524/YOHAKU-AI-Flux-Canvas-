@@ -25,7 +25,7 @@ import { MagicLayerModal } from './components/MagicLayerModal';
 import { ImageDownloadModal } from './components/ImageDownloadModal';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { StyleLibraryPanel } from './components/StyleLibraryPanel';
-import { GeneratedResultsModal } from './components/GeneratedResultsModal';
+import { GeneratedResultsModal, formatResultMeta, type ResultMeta } from './components/GeneratedResultsModal';
 import { ClearStorageConfirmModal, GenerationIntentModal, ImageDropOverlay, SaveConfirmModal } from './components/AppModals';
 import { AppTopStatusBar } from './components/AppTopStatusBar';
 import { ImageResizeModal } from './components/ImageResizeModal';
@@ -1131,14 +1131,23 @@ const App: React.FC = () => {
     img.src = originalSrc;
   }, [addElement, getCenterOfViewport, pendingAutoDebg, pendingStickerBorder, restoreTransparencyFn, showToast, setGeneratingElementIds, setGeneratingLabels, setElements, generatedImages, generatedImagesMetadata]);
 
-  const downloadGeneratedImage = (imageUrl: string) => {
+  const downloadGeneratedImage = (imageUrl: string, meta?: ResultMeta) => {
       if (!imageUrl) return;
-      const link = document.createElement('a');
-      link.href = imageUrl;
-      link.download = `generated-canvas-image-${Date.now()}${downloadExtForSrc(imageUrl)}`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      const base = `generated-canvas-image-${Date.now()}`;
+      const save = (href: string, name: string) => {
+        const link = document.createElement('a');
+        link.href = href;
+        link.download = name;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      };
+      save(imageUrl, `${base}${downloadExtForSrc(imageUrl)}`);
+      // 同名 .txt 記下提示詞、Seed、模型，之後才查得回怎麼做出來的
+      if (meta?.prompt) {
+        const url = URL.createObjectURL(new Blob([formatResultMeta(meta)], { type: 'text/plain;charset=utf-8' }));
+        setTimeout(() => { save(url, `${base}.txt`); setTimeout(() => URL.revokeObjectURL(url), 2000); }, 300);
+      }
   };
 
   const handleSaveDrawing = useCallback((elementId: string, dataUrl: string) => {
