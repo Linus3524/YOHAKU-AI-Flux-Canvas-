@@ -9,6 +9,7 @@ import { TECHNIQUES } from '../skills/typography/techniques';
 import { USAGE_PRESETS, suggestDetails } from '../skills/typography/proposal';
 import { Icon } from './Icon';
 import { compileClassicPrompt } from '../skills/typography/classic';
+import { TYPOGRAPHY_EXAMPLES, applyTypographyExample, type TypographyExample } from '../skills/typography/examples';
 import {
     compileProposalJobs, getTypographyStyle, type TypographyConfig,
 } from '../skills/typography/compiler';
@@ -140,6 +141,17 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
     const countIn = (f: LibFilter) => items.filter(it => match(it, f)).length;
     const togglePick = (id: string) => setPicks(writePick(id, picks[id] === 'y' ? null : 'y'));
 
+    const [exampleMsg, setExampleMsg] = useState('');
+    const onExample = (ex: TypographyExample) => {
+        const { patch, keptText } = applyTypographyExample(cfg, ex);
+        onChange(patch);
+        setStaleDismissed(true);
+        setSuggestMsg('');
+        setExampleMsg(keptText
+            ? `已套用「${ex.label}」的設定，保留你的文案。${patch.entry === 'auto' ? '直接生成即可。' : '意象和副標已清空，可以按「AI 建議」依你的店名填。'}`
+            : `已套用「${ex.label}」，把主文案換成你的店名再生成。`);
+    };
+
     const n = countGlyphs(cfg.text, cfg.lang);
     const techniques = cfg.techniques ?? [];
     const lineSuggestion = suggestLineBreak(cfg.text, cfg.lang);
@@ -235,6 +247,22 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
 
     return (
         <div className="flex flex-col gap-4 bg-purple-50/20 p-4 rounded-2xl border border-purple-100/30">
+            {/* 從範例開始：帶入整組設定（不切換模型） */}
+            <div>
+                <div className={label}>從範例開始</div>
+                <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+                    {TYPOGRAPHY_EXAMPLES.map(ex => (
+                        <button key={ex.id} type="button" onClick={() => onExample(ex)} title={`套用「${ex.label}」的設定`}
+                            className="shrink-0 w-[92px] text-left rounded-xl border border-[#E2E8F0] bg-white overflow-hidden hover:border-[#AF52DE] focus-visible:outline-purple-700">
+                            <img src={ex.thumb} alt="" loading="lazy" className="w-full aspect-square object-contain bg-white" />
+                            <span className="block px-1.5 pt-1 text-[10.5px] font-bold text-[#1E293B] leading-tight">{ex.label}</span>
+                            <span className="block px-1.5 pb-1 text-[9px] text-[#94A3B8] leading-tight">{ex.note ?? `範例用 ${ex.model}`}</span>
+                        </button>
+                    ))}
+                </div>
+                {exampleMsg && <div className="mt-1 text-[11px] text-[#7E22CE]">{exampleMsg}</div>}
+            </div>
+
             {/* 文案 */}
             <div>
                 <div className={label}>主文案</div>
@@ -276,6 +304,11 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
             <div>
                 <div className={label}>怎麼開始</div>
                 <Seg value={entry} options={[{ id: 'auto', label: '幫我想' }, { id: 'manual', label: '我自己選' }, { id: 'single', label: '指定一款' }]} onChange={v => onChange({ entry: v })} />
+                <div className="mt-1.5 text-[11px] text-[#64748B] leading-relaxed">
+                    {entry === 'auto' ? '選用途，描述寫店賣什麼、想要的感覺，AI 會挑 4 個方向。'
+                        : entry === 'manual' ? '選 1～2 個推薦風格，加 1～2 個造字手法，按「AI 建議」填意象。'
+                        : '用真的店名，選一個推薦風格，按「AI 建議」，先生成 1 張看看。'}
+                </div>
             </div>
 
             {entry === 'auto' ? (
