@@ -1,5 +1,5 @@
 // 「指定一款」：照 2026-12-14 早上的提示詞組法生成（單張或 2×2 提案板）。
-// 不加造字手法、不帶風格範例參考圖，意象一律長進筆畫。風格原句來自 classicData.ts 的凍結版本。
+// 不加造字手法、不帶風格範例參考圖。有填意象就一律長進筆畫（早上原版只對部分風格生效，2026-12-15 使用者決定改成一律套用）。風格原句來自 classicData.ts 的凍結版本。
 import { glyphLockEn, glyphLockZh, glyphList, splitLines, LANG_LABEL } from './glyphLock';
 import type { TypographyStyle } from './styles';
 import {
@@ -55,7 +55,7 @@ function lineSpecEn(cfg: TypographyConfig): string {
 function styleBlockZh({ data: s }: ClassicStyle, cfg: TypographyConfig): string {
     const parts = [s.seedZh || `字體骨架：${s.skeleton.zh}。筆畫改造：${s.strokeMods.zh}。`];
     if (s.seedZh && s.strokeMods.zh) parts.push(`筆畫改造重點：${s.strokeMods.zh}。`);
-    if (s.usesMotif && cfg.motifs.trim()) parts.push(`意象符號使用「${cfg.motifs.trim()}」，以極簡扁平幾何形自然長進筆畫，替換後每個字仍清楚可讀。`);
+    if (cfg.motifs.trim()) parts.push(`意象符號使用「${cfg.motifs.trim()}」，以極簡扁平幾何形自然長進筆畫，替換後每個字仍清楚可讀。`);
     parts.push(s.effects ? `材質光影：${s.effects.zh}。` : '純平面扁平化向量風格，平塗色塊，無漸層、無陰影、無立體效果，邊緣平滑銳利。');
     return parts.join('');
 }
@@ -63,7 +63,7 @@ function styleBlockZh({ data: s }: ClassicStyle, cfg: TypographyConfig): string 
 function styleBlockEn({ data: s }: ClassicStyle, cfg: TypographyConfig): string {
     const parts = [`Skeleton: ${s.skeleton.en}.`];
     if (s.strokeMods.en) parts.push(`Stroke surgery: ${s.strokeMods.en}.`);
-    if (s.usesMotif && cfg.motifs.trim()) parts.push(`Motifs to weave into strokes: ${cfg.motifs.trim()} — as minimal flat geometric shapes; every character must stay readable.`);
+    if (cfg.motifs.trim()) parts.push(`Motifs to weave into strokes: ${cfg.motifs.trim()} — as minimal flat geometric shapes; every character must stay readable.`);
     parts.push(s.effects ? `Material & light: ${s.effects.en}.` : 'Pure flat vector look: solid fills, no gradients, no shadows, no 3D, crisp smooth edges.');
     return parts.join(' ');
 }
