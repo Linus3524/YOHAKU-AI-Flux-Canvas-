@@ -1,6 +1,6 @@
 // 標準字「從範例開始」：實際做出好結果的整組設定（2026-12-14～15 實測）。
 // 點範例會帶入模式、風格、手法、配色、排列、背景；不切換模型（費用由使用者決定）。
-// 主文案已有內容時不覆蓋，意象與副標會清空，改請使用者按「AI 建議」依自己的店名填。
+// 點了整組照搬（含範例店名、意象、副標），換成自己的店名後再按「AI 建議」換意象與副標。
 import type { TypographyConfig } from './compiler';
 
 export interface TypographyExample {
@@ -44,27 +44,13 @@ export const TYPOGRAPHY_EXAMPLES: TypographyExample[] = [
         patch: { entry: 'single', classicMode: 'single', classicStyleIds: ['dna-sharp-curve-symbol'], mainColor: '#0F3D5E', accentColor: '#4FC3E8', layout: 'vertical', background: 'transparent', lang: 'zh-Hant' },
     },
     {
-        id: 'senlin', label: '烘焙・交給 AI 挑', text: '森林麵包坊', thumb: thumb('senlin'), model: 'Nano Banana 3',
-        note: '幫我想：每次方向不同',
-        motifs: '', subText: 'FOREST BAKERY',
-        patch: { entry: 'auto', usage: 'food', brief: '手作歐式麵包，溫暖木質感', layout: 'vertical', background: 'transparent', lang: 'zh-Hant' },
+        id: 'senlin', label: '烘焙・圓胖可愛', text: '森林麵包坊', thumb: thumb('senlin'), model: 'Nano Banana 3',
+        motifs: '樹葉、麥穗、麵包', subText: 'FOREST BAKERY',
+        patch: { entry: 'single', classicMode: 'single', classicStyleIds: ['bubble-cartoon'], mainColor: '#2E1A12', accentColor: '#E07B24', layout: 'vertical', background: 'transparent', lang: 'zh-Hant' },
     },
 ];
 
-/**
- * 套用範例：主文案是空的就整組帶入（含範例店名、意象、副標）；
- * 已有主文案則保留文案，清空意象與副標（範例的只適合那家店）。
- */
-export function applyTypographyExample(cfg: TypographyConfig, ex: TypographyExample): { patch: Partial<TypographyConfig>; keptText: boolean } {
-    const keptText = !!cfg.text.trim();
-    return {
-        keptText,
-        patch: {
-            ...ex.patch,
-            note: '',
-            ...(keptText
-                ? { motifs: '', subText: '' }
-                : { text: ex.text, motifs: ex.motifs, subText: ex.subText, subLang: 'en' as const }),
-        },
-    };
+/** 套用範例：整組照搬（含店名、意象、副標），才能做出跟範例一樣的效果；換店名後再按「AI 建議」。 */
+export function applyTypographyExample(_cfg: TypographyConfig, ex: TypographyExample): { patch: Partial<TypographyConfig> } {
+    return { patch: { ...ex.patch, note: '', text: ex.text, motifs: ex.motifs, subText: ex.subText, subLang: 'en' } };
 }

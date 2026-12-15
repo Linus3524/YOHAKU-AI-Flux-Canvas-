@@ -143,13 +143,11 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
 
     const [exampleMsg, setExampleMsg] = useState('');
     const onExample = (ex: TypographyExample) => {
-        const { patch, keptText } = applyTypographyExample(cfg, ex);
+        const { patch } = applyTypographyExample(cfg, ex);
         onChange(patch);
         setStaleDismissed(true);
         setSuggestMsg('');
-        setExampleMsg(keptText
-            ? `已套用「${ex.label}」的設定，保留你的文案。${patch.entry === 'auto' ? '直接生成即可。' : '意象和副標已清空，可以按「AI 建議」依你的店名填。'}`
-            : `已套用「${ex.label}」，把主文案換成你的店名再生成。`);
+        setExampleMsg(`已帶入「${ex.label}」整組設定，直接生成就是範例的效果。換成你的店名後，按「AI 建議」換意象和副標。`);
     };
 
     const n = countGlyphs(cfg.text, cfg.lang);
