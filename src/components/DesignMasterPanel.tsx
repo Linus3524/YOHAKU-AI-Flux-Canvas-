@@ -782,6 +782,7 @@ export const DesignMasterPanel: React.FC<DesignMasterPanelProps> = ({
               onChange={patch => setConfigs(prev => ({ ...prev, typography: { ...(prev.typography ?? TYPOGRAPHY_DEFAULT_CONFIG), ...patch } }))}
               model={model}
               nativeAlpha={modelNativeAlpha}
+              apiKey={apiKey}
             />
           )}
 

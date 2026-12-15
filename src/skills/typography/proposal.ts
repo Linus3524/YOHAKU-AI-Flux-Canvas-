@@ -213,3 +213,62 @@ export function nextPalette(cfg: TypographyConfig): [string, string] {
 
 /** 2×2 提案格的位置名稱（與編譯器排列順序一致） */
 export const BOARD_CELLS = ['左上', '右上', '左下', '右下'];
+
+// ───────── 「AI 建議」：依文案填入意象、配色、英文副標（「我自己選」「指定一款」用） ─────────
+
+export interface DetailSuggestion { motifs: string; mainColor: string; accentColor: string; subText: string }
+
+const DETAIL_SCHEMA = {
+    type: 'object',
+    properties: {
+        motifs: { type: 'string' },
+        mainColor: { type: 'string' },
+        accentColor: { type: 'string' },
+        subText: { type: 'string' },
+    },
+    required: ['motifs', 'mainColor', 'accentColor', 'subText'],
+};
+
+export function parseDetails(raw: string): DetailSuggestion | null {
+    try {
+        const parsed = JSON.parse(raw.trim().replace(/^```(?:json)?|```$/g, ''));
+        const d = (Array.isArray(parsed) ? parsed[0] : parsed) as Partial<DetailSuggestion> | null;
+        if (!d || typeof d.motifs !== 'string' || typeof d.subText !== 'string'
+            || typeof d.mainColor !== 'string' || !HEX.test(d.mainColor)
+            || typeof d.accentColor !== 'string' || !HEX.test(d.accentColor)) return null;
+        return { motifs: d.motifs.trim(), mainColor: d.mainColor, accentColor: d.accentColor, subText: d.subText.trim() };
+    } catch {
+        return null;
+    }
+}
+
+/** 依主文案（＋選的風格）建議（不看「幫我想」的描述欄：其他模式看不到那欄，沿用舊值會帶偏）意象、主色／點綴色與英文副標；失敗回傳 null */
+export async function suggestDetails(cfg: TypographyConfig, styleNames: string[], apiKey: string): Promise<DetailSuggestion | null> {
+    if (!apiKey || !cfg.text.trim()) return null;
+    const ask = `你是資深品牌字體設計師。請為下面這組標準字建議細節。
+
+文案：${cfg.text.replace(/\n+/g, ' ')}
+語言：${cfg.lang === 'zh-Hant' ? '繁體中文' : cfg.lang === 'ja' ? '日文' : '英文'}
+選用風格：${styleNames.join('、') || '（未選）'}
+
+規則：
+0. 先判斷整個文案是什麼：如果是店名或品牌，判斷它是哪一類店（例如「冰室」是賣刨冰、冰品與冷飲的店，「書店」賣書，「茶屋」賣茶），以及它賣什麼、在什麼場景。不要逐字拆解字面。
+1. motifs：2～3 個能代表這家店的商品或場景、能長進筆畫的簡單圖形，用「、」分隔，繁體中文（例：浪花冰室 → 浪花、刨冰、冰飲杯；森林麵包坊 → 樹葉、麥穗、麵包）。
+2. mainColor、accentColor：#RRGGBB，符合店的氣質與選用風格；主色在白底與深色底上都看得清楚，點綴色和主色對比明顯。
+3. subText：字標下方的英文副標，2～5 個英文單字、全大寫，要準確說明店的類型（例：浪花冰室 → WAVE SHAVED ICE、山海茶屋 → MOUNTAIN SEA TEA HOUSE）；文案本身是英文就給空字串。
+只輸出一個 JSON 物件：motifs、mainColor、accentColor、subText。`;
+    try {
+        const res = await newGenAI(apiKey).models.generateContent({
+            model: getActiveGeminiTextModel(),
+            contents: ask,
+            config: {
+                temperature: 0.8, responseMimeType: 'application/json', responseJsonSchema: DETAIL_SCHEMA,
+                maxOutputTokens: 512, thinkingConfig: { thinkingBudget: 0 },
+            },
+        });
+        return parseDetails(res.text || '');
+    } catch (err) {
+        console.warn('[typography] AI 建議失敗', err);
+        return null;
+    }
+}

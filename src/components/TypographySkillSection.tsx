@@ -1,12 +1,12 @@
 // 設計大師「標準字設計」分頁：文案 →「幫我想」（用途＋一句話）或「我自己選」（風格、造字手法、參考圖）→ 底部按鈕生成 4 款
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     LANG_LABEL, countGlyphs, suggestLineBreak, type TypographyLang,
 } from '../skills/typography/glyphLock';
 import { TYPOGRAPHY_STYLES, TYPOGRAPHY_CATEGORIES, genericThumbUrl, type SampleVersion, type TypographyCategory } from '../skills/typography/styles';
 import { DNA_CARDS, DNA_THUMBS, likedThumbUrl } from '../skills/typography/dnaCards';
 import { TECHNIQUES } from '../skills/typography/techniques';
-import { USAGE_PRESETS } from '../skills/typography/proposal';
+import { USAGE_PRESETS, suggestDetails } from '../skills/typography/proposal';
 import { Icon } from './Icon';
 import { compileClassicPrompt } from '../skills/typography/classic';
 import {
@@ -35,6 +35,8 @@ interface Props {
     onChange: (patch: Partial<TypographyConfig>) => void;
     model: string;
     nativeAlpha: boolean;
+    /** Gemini Key：「AI 建議」用 */
+    apiKey?: string;
 }
 
 /** 參考圖縮到長邊 1024，夠模型看、又不會太大 */
@@ -85,11 +87,17 @@ function ColorField({ value, onChange, placeholder }: { value: string; onChange:
     );
 }
 
-export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange, model, nativeAlpha }) => {
+export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange, model, nativeAlpha, apiKey }) => {
     const [showMore, setShowMore] = useState(false);
     const [showPrompt, setShowPrompt] = useState(false);
     const [refError, setRefError] = useState('');
     const entry = cfg.entry ?? 'auto';
+    const [suggesting, setSuggesting] = useState(false);
+    const [suggestMsg, setSuggestMsg] = useState('');
+    // 換了主文案但副標還是舊的：提醒一下（副標收在摺疊區裡，容易沒注意到）
+    const textAtOpen = useRef(cfg.text);
+    const [staleDismissed, setStaleDismissed] = useState(false);
+    const staleSub = !staleDismissed && !!cfg.subText.trim() && cfg.text.trim() !== textAtOpen.current.trim();
 
     // 風格庫：一進分頁就載入，確保上次選的 lib:xxx 在生成前已註冊
     const [lib, setLib] = useState<LibraryEntry[] | null>(null);
@@ -153,6 +161,20 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
     const toggleStyle = (id: string) => {
         if (selIds.includes(id)) return setSel(selIds.filter(x => x !== id));
         setSel([...selIds, id].slice(-maxPick));
+    };
+
+    const onSuggest = async () => {
+        if (suggesting) return;
+        if (!cfg.text.trim()) { setSuggestMsg('先輸入主文案'); return; }
+        if (!apiKey) { setSuggestMsg('需要 Gemini API Key'); return; }
+        setSuggesting(true); setSuggestMsg('');
+        const names = selIds.map(id => getTypographyStyle(id)?.name).filter((n): n is string => !!n);
+        const d = await suggestDetails(cfg, names, apiKey);
+        setSuggesting(false);
+        if (!d) { setSuggestMsg('這次沒有拿到建議，再按一次試試'); return; }
+        onChange({ motifs: d.motifs, mainColor: d.mainColor, accentColor: d.accentColor, ...(cfg.lang === 'en' ? {} : { subText: d.subText, subLang: 'en' as const }) });
+        setStaleDismissed(true);
+        setSuggestMsg(cfg.lang === 'en' ? '已填入意象與配色' : '已填入意象、配色與英文副標');
     };
 
     const onRefFile = async (f?: File | null) => {
@@ -223,6 +245,13 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                     <span className="px-2 py-0.5 rounded-full font-bold bg-slate-100 text-slate-600">
                         {LANG_LABEL[cfg.lang]} · {n} {cfg.lang === 'en' ? '個字母' : '字'}
                     </span>
+                    {staleSub && (
+                        <span className="px-2 py-0.5 rounded-full font-semibold bg-amber-50 text-amber-800">
+                            副標還是「{cfg.subText.length > 18 ? cfg.subText.slice(0, 18) + '…' : cfg.subText}」
+                            <button type="button" onClick={() => { onChange({ subText: '' }); setStaleDismissed(true); }} className="ml-1.5 underline">清掉</button>
+                            <button type="button" onClick={() => setStaleDismissed(true)} className="ml-1.5 underline">保留</button>
+                        </span>
+                    )}
                     {lineSuggestion && (
                         <button type="button" onClick={() => onChange({ text: lineSuggestion })}
                             className="px-2 py-0.5 rounded-full font-bold bg-purple-50 text-[#AF52DE] hover:bg-purple-100">
@@ -235,6 +264,12 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
             <div>
                 <div className={label}>語言</div>
                 <Seg value={cfg.lang} options={LANGS.map(l => ({ id: l, label: LANG_LABEL[l] }))} onChange={v => onChange({ lang: v })} />
+            </div>
+
+            <div>
+                <div className={label}>排列</div>
+                <Seg value={cfg.layout} options={[{ id: 'horizontal', label: '橫排' }, { id: 'vertical', label: '直排' }]} onChange={v => onChange({ layout: v })} />
+                {entry === 'auto' && <div className="mt-1 text-[10px] text-[#64748B]">「幫我想」時 AI 也可能依用途調整排列。</div>}
             </div>
 
             {/* 起手式 */}
@@ -316,7 +351,16 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                     </fieldset>}
 
                     <div>
-                        <div className={label}>意象符號（選填，會長進筆畫）</div>
+                        <div className="flex items-center justify-between mb-1.5">
+                            <div className={`${label} mb-0`}>意象符號（選填，會長進筆畫）</div>
+                            <button type="button" onClick={() => void onSuggest()} disabled={suggesting}
+                                title="依主文案建議意象、主色、點綴色與英文副標（會覆蓋這幾欄）"
+                                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#AF52DE] bg-purple-50 hover:bg-purple-100 disabled:opacity-50 border border-purple-100/50">
+                                <Icon name={suggesting ? 'progress_activity' : 'auto_awesome'} size={11} className={suggesting ? 'animate-spin' : ''} />
+                                {suggesting ? '思考中…' : 'AI 建議'}
+                            </button>
+                        </div>
+                        {suggestMsg && <div className="mb-1 text-[11px] text-[#64748B]">{suggestMsg}</div>}
                         <input value={cfg.motifs} onChange={e => onChange({ motifs: e.target.value })} placeholder="例：橘瓣、氣泡、茶葉" className={input} />
                     </div>
 
@@ -380,7 +424,10 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
 
             {/* 其他設定（兩種起手式共用） */}
             <button type="button" onClick={() => setShowMore(v => !v)} className={`${label} flex items-center gap-1 hover:text-[#475569] mb-0`}>
-                {showMore ? '▾' : '▸'} 副標、排列、背景
+                {showMore ? '▾' : '▸'} 副標、背景
+                <span className="ml-1 normal-case font-medium text-[#94A3B8] truncate">
+                    （{cfg.subText.trim() ? `副標：${cfg.subText.trim().length > 16 ? cfg.subText.trim().slice(0, 16) + '…' : cfg.subText.trim()}` : '無副標'}・{cfg.background === 'transparent' ? '透明' : cfg.background === 'white' ? '純白底' : '純黑底'}）
+                </span>
             </button>
             {showMore && (<>
                 <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
@@ -392,11 +439,6 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                         className="text-[12px] bg-white border border-[#E2E8F0] rounded-xl px-2 py-2 focus:outline-none focus:border-[#AF52DE]">
                         {LANGS.map(l => <option key={l} value={l}>{LANG_LABEL[l]}</option>)}
                     </select>
-                </div>
-                <div>
-                    <div className={label}>排列</div>
-                    <Seg value={cfg.layout} options={[{ id: 'horizontal', label: '橫排' }, { id: 'vertical', label: '直排' }]} onChange={v => onChange({ layout: v })} />
-                    {entry === 'auto' && <div className="mt-1 text-[10px] text-[#64748B]">「幫我想」時 AI 也可能依用途調整排列。</div>}
                 </div>
                 <div>
                     <div className={label}>背景</div>
