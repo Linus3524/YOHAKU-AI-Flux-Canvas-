@@ -9,7 +9,6 @@ import { TECHNIQUES } from '../skills/typography/techniques';
 import { USAGE_PRESETS, suggestDetails } from '../skills/typography/proposal';
 import { Icon } from './Icon';
 import { compileClassicPrompt } from '../skills/typography/classic';
-import { TYPOGRAPHY_EXAMPLES, applyTypographyExample, type TypographyExample } from '../skills/typography/examples';
 import {
     compileProposalJobs, getTypographyStyle, type TypographyConfig,
 } from '../skills/typography/compiler';
@@ -91,6 +90,8 @@ function ColorField({ value, onChange, placeholder }: { value: string; onChange:
 export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange, model, nativeAlpha, apiKey }) => {
     const [showMore, setShowMore] = useState(false);
     const [showPrompt, setShowPrompt] = useState(false);
+    // 進階（參考圖、造字手法、補充要求）：有填過就預設展開
+    const [showAdvanced, setShowAdvanced] = useState(() => !!((cfg.techniques ?? []).length || cfg.refImage || cfg.note?.trim()));
     const [refError, setRefError] = useState('');
     const entry = cfg.entry ?? 'auto';
     const [suggesting, setSuggesting] = useState(false);
@@ -141,15 +142,6 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
     const countIn = (f: LibFilter) => items.filter(it => match(it, f)).length;
     const togglePick = (id: string) => setPicks(writePick(id, picks[id] === 'y' ? null : 'y'));
 
-    const [exampleMsg, setExampleMsg] = useState('');
-    const onExample = (ex: TypographyExample) => {
-        const { patch } = applyTypographyExample(cfg, ex);
-        onChange(patch);
-        setStaleDismissed(true);
-        setSuggestMsg('');
-        setExampleMsg(`已帶入「${ex.label}」整組設定，直接生成就是範例的效果。換成你的店名後，按「AI 建議」換意象和副標。`);
-    };
-
     const n = countGlyphs(cfg.text, cfg.lang);
     const techniques = cfg.techniques ?? [];
     const lineSuggestion = suggestLineBreak(cfg.text, cfg.lang);
@@ -163,7 +155,7 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
     const selIds = classic ? (cfg.classicStyleIds ?? []) : cfg.styleIds;
     const selectedNames = selIds.map(id => {
         const style = getTypographyStyle(id);
-        return style?.sampleText && !classic ? `${style.name} ${cfg.sampleVersions?.[id] ?? 'A'}` : style?.name;
+        return style?.sampleText && !classic ? `${style.name}・樣張 ${(cfg.sampleVersions?.[id] ?? 'A') === 'A' ? 1 : 2}` : style?.name;
     }).filter(Boolean);
     const maxPick = classic && !board ? 1 : 4;
     const setSel = (ids: string[]) => onChange(classic ? { classicStyleIds: ids } : { styleIds: ids });
@@ -211,14 +203,14 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                     <span className="block px-1.5 py-1">
                         <span className="block text-[11px] font-bold text-[#1E293B] truncate">{it.name}</span>
                         <span className="block text-[9px] text-[#94A3B8] truncate">
-                            {[it.recommended && '推薦', it.experimental && '實驗', !it.flat && '非平面'].filter(Boolean).join('・') || '\u00a0'}
+                            {[it.recommended && '推薦', it.experimental && '實驗中', !it.flat && '立體效果'].filter(Boolean).join('・') || '\u00a0'}
                         </span>
                     </span>
                 </button>
                 {it.sample && !classic && (
                     <div className="flex mx-1 mb-1 p-0.5 rounded-lg bg-slate-100">
                         {(['A', 'B'] as const).map(version => (
-                            <button type="button" key={version} aria-label={`${it.name} 範例 ${version}`}
+                            <button type="button" key={version} aria-label={`${it.name} 樣張 ${version === 'A' ? 1 : 2}`}
                                 aria-pressed={on && it.sample === version}
                                 onClick={() => onChange({
                                     styleIds: on ? cfg.styleIds : [...cfg.styleIds, it.id].slice(-maxPick),
@@ -227,7 +219,7 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                                 className={`flex-1 py-1 rounded-md text-[11px] font-semibold ${it.sample === version
                                     ? on ? 'bg-purple-700 text-white' : 'bg-white shadow-sm text-slate-800'
                                     : 'text-slate-500 hover:text-purple-700'}`}>
-                                {version} 款
+                                樣張 {version === 'A' ? 1 : 2}
                             </button>
                         ))}
                     </div>
@@ -243,24 +235,20 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
         );
     };
 
+    const modeView: 'auto' | 'compare' | 'one' = entry === 'auto' ? 'auto' : (entry === 'manual' || board) ? 'compare' : 'one';
+    const setModeView = (v: 'auto' | 'compare' | 'one') => {
+        if (v === 'auto') return onChange({ entry: 'auto' });
+        if (v === 'compare') return onChange(board ? {} : { entry: 'manual' });
+        onChange({ entry: 'single', classicMode: 'single', classicStyleIds: (cfg.classicStyleIds ?? []).slice(0, 1) });
+    };
+    const setCompareOutput = (v: 'four' | 'board') => {
+        if (v === 'board' && !board) onChange({ entry: 'single', classicMode: 'board2x2', classicStyleIds: cfg.styleIds.slice(0, 4) });
+        if (v === 'four' && board) onChange({ entry: 'manual', styleIds: (cfg.classicStyleIds ?? []).slice(0, 4) });
+    };
+    const advancedCount = (classic ? 0 : techniques.length + (cfg.refImage ? 1 : 0)) + (cfg.note?.trim() ? 1 : 0);
+
     return (
         <div className="flex flex-col gap-4 bg-purple-50/20 p-4 rounded-2xl border border-purple-100/30">
-            {/* 從範例開始：帶入整組設定（不切換模型） */}
-            <div>
-                <div className={label}>從範例開始</div>
-                <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
-                    {TYPOGRAPHY_EXAMPLES.map(ex => (
-                        <button key={ex.id} type="button" onClick={() => onExample(ex)} title={`套用「${ex.label}」的設定`}
-                            className="shrink-0 w-[92px] text-left rounded-xl border border-[#E2E8F0] bg-white overflow-hidden hover:border-[#AF52DE] focus-visible:outline-purple-700">
-                            <img src={ex.thumb} alt="" loading="lazy" className="w-full aspect-square object-contain bg-white" />
-                            <span className="block px-1.5 pt-1 text-[10.5px] font-bold text-[#1E293B] leading-tight">{ex.label}</span>
-                            <span className="block px-1.5 pb-1 text-[9px] text-[#94A3B8] leading-tight">{ex.note ?? `範例用 ${ex.model}`}</span>
-                        </button>
-                    ))}
-                </div>
-                {exampleMsg && <div className="mt-1 text-[11px] text-[#7E22CE]">{exampleMsg}</div>}
-            </div>
-
             {/* 文案 */}
             <div>
                 <div className={label}>主文案</div>
@@ -287,25 +275,26 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                 </div>
             </div>
 
-            <div>
-                <div className={label}>語言</div>
-                <Seg value={cfg.lang} options={LANGS.map(l => ({ id: l, label: LANG_LABEL[l] }))} onChange={v => onChange({ lang: v })} />
+            <div className="grid grid-cols-[3fr_2fr] gap-2">
+                <div>
+                    <div className={label}>語言</div>
+                    <Seg value={cfg.lang} options={LANGS.map(l => ({ id: l, label: LANG_LABEL[l] }))} onChange={v => onChange({ lang: v })} />
+                </div>
+                <div>
+                    <div className={label}>排列</div>
+                    <Seg value={cfg.layout} options={[{ id: 'horizontal', label: '橫排' }, { id: 'vertical', label: '直排' }]} onChange={v => onChange({ layout: v })} />
+                </div>
             </div>
 
+            {/* 起手式：用「會得到什麼」來命名 */}
             <div>
-                <div className={label}>排列</div>
-                <Seg value={cfg.layout} options={[{ id: 'horizontal', label: '橫排' }, { id: 'vertical', label: '直排' }]} onChange={v => onChange({ layout: v })} />
-                {entry === 'auto' && <div className="mt-1 text-[10px] text-[#64748B]">「幫我想」時 AI 也可能依用途調整排列。</div>}
-            </div>
-
-            {/* 起手式 */}
-            <div>
-                <div className={label}>怎麼開始</div>
-                <Seg value={entry} options={[{ id: 'auto', label: '幫我想' }, { id: 'manual', label: '我自己選' }, { id: 'single', label: '指定一款' }]} onChange={v => onChange({ entry: v })} />
+                <div className={label}>怎麼做</div>
+                <Seg value={modeView} options={[{ id: 'auto', label: 'AI 提方向' }, { id: 'compare', label: '挑風格比較' }, { id: 'one', label: '專心做一款' }]} onChange={setModeView} />
                 <div className="mt-1.5 text-[11px] text-[#64748B] leading-relaxed">
-                    {entry === 'auto' ? '選用途，描述寫店賣什麼、想要的感覺，AI 會挑 4 個方向。'
-                        : entry === 'manual' ? '選 1～2 個推薦風格，加 1～2 個造字手法，按「AI 建議」填意象。'
-                        : '用真的店名，選一個推薦風格，按「AI 建議」，先生成 1 張看看。'}
+                    {modeView === 'auto' ? 'AI 依用途挑 4 種不同風格，一次出 4 張；挑喜歡的再精修。'
+                        : modeView === 'compare' ? '自己挑 1～4 個風格，一次看它們放在你店名上的樣子（不足 4 個 AI 會補）。'
+                        : '只用一個風格，在下方調張數，同一款多抽幾張挑最好的。'}
+                    {entry === 'auto' && ' AI 也可能依用途調整排列。'}
                 </div>
             </div>
 
@@ -332,18 +321,102 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                 </div>
             ) : (
                 <div className="flex flex-col gap-4 bg-white rounded-2xl border border-[#E9D5FF] p-3">
-                    {classic && (
+                    {modeView === 'compare' && (
                         <div>
                             <div className={label}>出圖方式</div>
-                            <Seg value={cfg.classicMode ?? 'single'} options={[{ id: 'single', label: '單張' }, { id: 'board2x2', label: '四格提案板' }]}
-                                onChange={v => onChange({ classicMode: v, classicStyleIds: v === 'single' ? (cfg.classicStyleIds ?? []).slice(0, 1) : cfg.classicStyleIds })} />
-                            <div className="mt-1.5 text-[11px] text-[#64748B] leading-relaxed">
-                                {board
-                                    ? '一張圖裡放四格，每格一種風格（最多選 4 個，不足會自動補）。挑中喜歡的格子，可以在結果視窗延伸成單一字標。'
-                                    : '用你選的一個風格生成，意象會長進筆畫。想多抽幾張比較，在下方調張數。'}
+                            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="出圖方式">
+                                {([
+                                    { id: 'four', title: '分開 4 張', sub: '每款一張・畫質較好' },
+                                    { id: 'board', title: '一張四格圖', sub: '2×2 合成・只花 1 張' },
+                                ] as const).map(o => {
+                                    const on = (board ? 'board' : 'four') === o.id;
+                                    return (
+                                        <button key={o.id} type="button" role="radio" aria-checked={on} onClick={() => setCompareOutput(o.id)}
+                                            className={`text-left px-3 py-2 rounded-xl border transition-colors ${on ? 'border-[#AF52DE] bg-purple-50/60' : 'border-[#E2E8F0] bg-white hover:border-[#C4B5FD]'}`}>
+                                            <span className={`block text-[13px] font-bold ${on ? 'text-[#7E22CE]' : 'text-[#1E293B]'}`}>{o.title}</span>
+                                            <span className="block mt-0.5 text-[11px] text-[#64748B]">{o.sub}</span>
+                                        </button>
+                                    );
+                                })}
                             </div>
                         </div>
                     )}
+
+                    {/* 風格：全部整理成一區，用分類篩選 */}
+                    <div className="flex flex-col gap-2">
+                        <div className="flex items-baseline justify-between">
+                            <div className={`${label} mb-0`}>風格</div>
+                            <span className="text-[11px] text-[#64748B]">{maxPick === 1 ? '選 1 個' : `已選 ${selIds.length}／4`}</span>
+                        </div>
+                        <input value={libQuery} onChange={e => { setLibQuery(e.target.value); setLibLimit(LIB_PAGE); }} placeholder="搜尋：圓潤、書法、星、連筆…" className={input} />
+                        <div className="flex gap-1 overflow-x-auto -mx-1 px-1 pb-0.5 [scrollbar-width:none]">
+                            {([['all', '全部'], ['recommended', '推薦'], ['picked', '已收藏'], ...TYPOGRAPHY_CATEGORIES.map(c => [c.id, c.label])] as Array<[LibFilter, string]>).map(([f, txt]) => {
+                                const cnt = countIn(f);
+                                if (cnt === 0 && f !== 'picked') return null;
+                                return (
+                                    <button key={f} type="button" onClick={() => { setLibFilter(f); setLibLimit(LIB_PAGE); }}
+                                        className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium ${libFilter === f ? 'bg-[#AF52DE] text-white' : 'bg-[#F1F5F9] text-[#475569] hover:bg-[#EDE9FE]'}`}>
+                                        {txt}<span className={libFilter === f ? 'text-white/70' : 'text-[#94A3B8]'}> {cnt}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        {libFilter === 'picked' && visible.length === 0 && (
+                            <div className="text-[11px] text-[#64748B] bg-white rounded-lg px-2.5 py-2 border border-dashed border-[#E2E8F0]">
+                                還沒有收藏。點卡片左上角的愛心，常用的風格就會集中在這裡。
+                            </div>
+                        )}
+                        <div className="max-h-[340px] overflow-y-auto overscroll-contain -mx-1 px-1 rounded-xl flex flex-col gap-2">
+                            <div className="grid grid-cols-3 gap-2">{visible.slice(0, libLimit).map(styleCard)}</div>
+                            {visible.length > libLimit && (
+                                <button type="button" onClick={() => setLibLimit(v => v + LIB_PAGE)} className="text-[11px] font-semibold text-[#AF52DE] hover:underline self-center">
+                                    顯示更多（還有 {visible.length - libLimit}）
+                                </button>
+                            )}
+                        </div>
+                    </div>
+
+                    {selectedNames.length > 0 && (
+                        <div className="text-[11px] text-[#475569]">
+                            已選：{selectedNames.map((nm, i) => <span key={i} className="inline-block mr-1 mb-1 px-2 py-0.5 rounded-full bg-purple-50 text-[#7E22CE] font-semibold">{i + 1}. {nm}</span>)}
+                            <button type="button" onClick={() => setSel([])} className="text-[#94A3B8] hover:text-[#475569]">清除</button>
+                        </div>
+                    )}
+
+                    <div className="h-px bg-[#F1F5F9]" />
+
+                    <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                            <div className={`${label} mb-0`}>意象符號（選填，會長進筆畫）</div>
+                            <button type="button" onClick={() => void onSuggest()} disabled={suggesting}
+                                title="依主文案建議意象、主色、點綴色與英文副標（會覆蓋這幾欄）"
+                                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#AF52DE] bg-purple-50 hover:bg-purple-100 disabled:opacity-50 border border-purple-100/50">
+                                <Icon name={suggesting ? 'progress_activity' : 'auto_awesome'} size={11} className={suggesting ? 'animate-spin' : ''} />
+                                {suggesting ? '思考中…' : 'AI 建議'}
+                            </button>
+                        </div>
+                        {suggestMsg && <div className="mb-1 text-[11px] text-[#64748B]">{suggestMsg}</div>}
+                        <input value={cfg.motifs} onChange={e => onChange({ motifs: e.target.value })} placeholder="例：橘瓣、氣泡、茶葉" className={input} />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                        <div>
+                            <div className={label}>主色</div>
+                            <ColorField value={cfg.mainColor} onChange={v => onChange({ mainColor: v })} placeholder="AI 自選" />
+                        </div>
+                        <div>
+                            <div className={label}>點綴色</div>
+                            <ColorField value={cfg.accentColor} onChange={v => onChange({ accentColor: v })} placeholder="不指定" />
+                        </div>
+                    </div>
+
+                    {/* 進階：預設收合 */}
+                    <button type="button" onClick={() => setShowAdvanced(v => !v)} aria-expanded={showAdvanced}
+                        className={`${label} flex items-center gap-1 hover:text-[#475569] mb-0 self-start`}>
+                        {showAdvanced ? '▾' : '▸'} 進階{classic ? '：補充要求' : '：參考圖、造字手法、補充要求'}
+                        {advancedCount > 0 && <span className="ml-1 px-1.5 rounded-full bg-purple-50 text-[#7E22CE] normal-case">已設 {advancedCount} 項</span>}
+                    </button>
+                    {showAdvanced && (<>
                     {/* 參考圖 */}
                     {!classic && <div>
                         <div className={label}>參考圖（選填：草稿、喜歡的字）</div>
@@ -378,78 +451,20 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                                 );
                             })}
                         </div>
-                        {techniques.includes('motif') && <p className="mt-1.5 text-[11px] text-slate-600">在下方填入要融入筆畫的意象，留空就依文案發想。</p>}
+                        {techniques.length > 0 && (
+                            <ul className="mt-1.5 flex flex-col gap-0.5 text-[11px] text-slate-600 leading-relaxed">
+                                {TECHNIQUES.filter(t => techniques.includes(t.id)).map(t => <li key={t.id}><b className="text-slate-700">{t.label}</b>：{t.zh}</li>)}
+                            </ul>
+                        )}
+                        {techniques.length === 0 && <p className="mt-1.5 text-[11px] text-slate-500">不選也可以；點一下會顯示它在做什麼。</p>}
                     </fieldset>}
-
-                    <div>
-                        <div className="flex items-center justify-between mb-1.5">
-                            <div className={`${label} mb-0`}>意象符號（選填，會長進筆畫）</div>
-                            <button type="button" onClick={() => void onSuggest()} disabled={suggesting}
-                                title="依主文案建議意象、主色、點綴色與英文副標（會覆蓋這幾欄）"
-                                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#AF52DE] bg-purple-50 hover:bg-purple-100 disabled:opacity-50 border border-purple-100/50">
-                                <Icon name={suggesting ? 'progress_activity' : 'auto_awesome'} size={11} className={suggesting ? 'animate-spin' : ''} />
-                                {suggesting ? '思考中…' : 'AI 建議'}
-                            </button>
-                        </div>
-                        {suggestMsg && <div className="mb-1 text-[11px] text-[#64748B]">{suggestMsg}</div>}
-                        <input value={cfg.motifs} onChange={e => onChange({ motifs: e.target.value })} placeholder="例：橘瓣、氣泡、茶葉" className={input} />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                        <div>
-                            <div className={label}>主色</div>
-                            <ColorField value={cfg.mainColor} onChange={v => onChange({ mainColor: v })} placeholder="AI 自選" />
-                        </div>
-                        <div>
-                            <div className={label}>點綴色</div>
-                            <ColorField value={cfg.accentColor} onChange={v => onChange({ accentColor: v })} placeholder="不指定" />
-                        </div>
-                    </div>
 
                     <div>
                         <div className={label}>補充要求（選填）</div>
                         <input value={cfg.note ?? ''} onChange={e => onChange({ note: e.target.value })} placeholder="例：最後一筆繞回第一個字下方" className={input} />
                     </div>
 
-                    {/* 風格：全部整理成一區，用分類篩選 */}
-                    <div className="flex flex-col gap-2">
-                        <div className={`${label} mb-0`}>{classic && !board ? '風格（選 1 個）' : '風格（最多 4 個，不足會自動補）'}</div>
-                        {!classic && <p className="text-[11px] leading-relaxed text-slate-600">
-                            點 A 款或 B 款就能選取或切換範例。{cfg.refImage ? '生成時優先參考你上傳的圖片。' : '生成時會參考所選範例的筆畫。'}
-                        </p>}
-                        <div className="flex flex-wrap gap-1">
-                            {([['all', '全部'], ['recommended', '推薦'], ['picked', '已收藏'], ...TYPOGRAPHY_CATEGORIES.map(c => [c.id, c.label])] as Array<[LibFilter, string]>).map(([f, txt]) => {
-                                const cnt = countIn(f);
-                                if (cnt === 0 && f !== 'picked') return null;
-                                return (
-                                    <button key={f} type="button" onClick={() => { setLibFilter(f); setLibLimit(LIB_PAGE); }}
-                                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${libFilter === f ? 'bg-[#AF52DE] text-white border-[#AF52DE]' : 'bg-white text-[#475569] border-[#E2E8F0] hover:border-[#C4B5FD]'}`}>
-                                        {txt}（{cnt}）
-                                    </button>
-                                );
-                            })}
-                        </div>
-                        <input value={libQuery} onChange={e => { setLibQuery(e.target.value); setLibLimit(LIB_PAGE); }} placeholder="搜尋：圓潤、書法、星、連筆…" className={input} />
-                        {libFilter === 'picked' && visible.length === 0 && (
-                            <div className="text-[11px] text-[#64748B] bg-white rounded-lg px-2.5 py-2 border border-dashed border-[#E2E8F0]">
-                                還沒有收藏。點卡片左上角的愛心，常用的風格就會集中在這裡。
-                            </div>
-                        )}
-                        <div className="grid grid-cols-3 gap-2">{visible.slice(0, libLimit).map(styleCard)}</div>
-                        {visible.length > libLimit && (
-                            <button type="button" onClick={() => setLibLimit(v => v + LIB_PAGE)} className="text-[11px] font-semibold text-[#AF52DE] hover:underline self-center">
-                                顯示更多（還有 {visible.length - libLimit}）
-                            </button>
-                        )}
-                    </div>
-
-                    {selectedNames.length > 0 && (
-                        <div className="text-[11px] text-[#475569]">
-                            已選：{selectedNames.map((nm, i) => <span key={i} className="inline-block mr-1 mb-1 px-2 py-0.5 rounded-full bg-purple-50 text-[#7E22CE] font-semibold">{i + 1}. {nm}</span>)}
-                            <button type="button" onClick={() => setSel([])} className="text-[#94A3B8] hover:text-[#475569]">清除</button>
-                        </div>
-                    )}
-
+                    </>)}
                 </div>
             )}
 
