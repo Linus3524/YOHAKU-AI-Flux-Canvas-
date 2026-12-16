@@ -64,7 +64,7 @@ export const TYPOGRAPHY_DEFAULT_CONFIG: TypographyConfig = {
     motifs: '',
     mainColor: '',
     accentColor: '',
-    usage: 'brand',
+    usage: 'general',
     brief: '',
     note: '',
     variantOf: '',
@@ -351,7 +351,7 @@ export function compileRefCopyPrompt(cfg: TypographyConfig, model: string, nativ
     ].filter(Boolean).join('\n');
 }
 
-export type RefineKind = 'hd' | 'variants' | 'tweak' | 'finish';
+export type RefineKind = 'variants' | 'tweak' | 'finish';
 
 /** 同款變化的 4 個方向（第 1 張保持原設計） */
 export const REFINE_VARIANTS_ZH = ['保持原設計，只把比例與細節修得更好', ...VARIANT_ZH.slice(1)];
@@ -410,11 +410,6 @@ export function compileRefineJobs(cfg: TypographyConfig, model: string, nativeAl
             backgroundEn(cfg, nativeAlpha, plate),
             'Avoid: typos, Simplified Chinese, extra words, gibberish, watermark, signature, border, mockup, photo, busy background.',
         ].filter(Boolean).join('\n');
-    if (kind === 'hd') {
-        return [{ ref: 'pick', styleId, prompt: build(zh
-            ? '把它重新繪製成高解析度完稿：邊緣乾淨銳利、筆畫粗細一致、細節更精緻。不要改變設計本身。'
-            : 'Redraw it as a high-resolution final: crisp clean edges, consistent stroke weights, refined details. Do NOT change the design.') }];
-    }
     if (kind === 'variants') {
         return (zh ? REFINE_VARIANTS_ZH : REFINE_VARIANTS_EN).map(v => ({ ref: 'pick' as const, styleId, prompt: build(zh
             ? `在同一個設計的基礎上做一個變化版本：${v}。`

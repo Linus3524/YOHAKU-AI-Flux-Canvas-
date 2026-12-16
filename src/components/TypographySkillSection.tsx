@@ -7,7 +7,7 @@ import {
 import { HIDDEN_STYLE_CATEGORIES, TYPOGRAPHY_STYLES, TYPOGRAPHY_CATEGORIES, genericThumbUrl, type SampleVersion, type TypographyCategory } from '../skills/typography/styles';
 import { DNA_CARDS, DNA_THUMBS, likedThumbUrl } from '../skills/typography/dnaCards';
 import { TECHNIQUES } from '../skills/typography/techniques';
-import { USAGE_PRESETS, suggestDetails } from '../skills/typography/proposal';
+import { USAGE_PRESETS, getUsagePreset, suggestDetails } from '../skills/typography/proposal';
 import { Icon } from './Icon';
 import { compileClassicJobs } from '../skills/typography/classic';
 import { analyzeReferenceLettering } from '../skills/typography/refAnalysis';
@@ -310,10 +310,9 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                 <div className={label}>怎麼做</div>
                 <Seg value={modeView} options={[{ id: 'auto', label: 'AI 提方向' }, { id: 'compare', label: '挑風格比較' }, { id: 'one', label: '專心做一款' }]} onChange={setModeView} />
                 <div className="mt-1.5 text-[11px] text-[#64748B] leading-relaxed">
-                    {modeView === 'auto' ? 'AI 依用途挑 4 種不同風格，一次出 4 張；挑喜歡的再精修。'
-                        : modeView === 'compare' ? '自己挑 1～4 個風格，一次看你的文字套上各個風格的樣子（不足 4 個 AI 會補）。'
-                        : '只用一個風格，在下方調張數，同一款多抽幾張挑最好的。'}
-                    {entry === 'auto' && ' AI 也可能依用途調整排列。'}
+                    {modeView === 'auto' ? 'AI 依用途挑 4 種風格，一次出 4 張。'
+                        : modeView === 'compare' ? '自己挑 1～4 個風格比較，不足 4 個 AI 會補。'
+                        : '只用一個風格，同一款多抽幾張挑最好的。'}
                 </div>
             </div>
 
@@ -324,7 +323,7 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                         <div className="flex flex-wrap gap-1.5">
                             {USAGE_PRESETS.map(u => (
                                 <button key={u.id} type="button" onClick={() => onChange({ usage: u.id })}
-                                    className={`px-2.5 py-1 rounded-full text-[12px] font-semibold border transition-all ${cfg.usage === u.id ? 'bg-[#AF52DE] text-white border-[#AF52DE]' : 'bg-white text-[#475569] border-[#E2E8F0] hover:border-[#C4B5FD]'}`}>
+                                    className={`px-2.5 py-1 rounded-full text-[12px] font-semibold border transition-all ${getUsagePreset(cfg.usage).id === u.id ? 'bg-[#AF52DE] text-white border-[#AF52DE]' : 'bg-white text-[#475569] border-[#E2E8F0] hover:border-[#C4B5FD]'}`}>
                                     {u.label}
                                 </button>
                             ))}
@@ -332,10 +331,7 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                     </div>
                     <div>
                         <div className={label}>一句話描述（選填）</div>
-                        <input value={cfg.brief ?? ''} onChange={e => onChange({ brief: e.target.value })} placeholder="例：日式茶館，安靜、有山有海" className={input} />
-                    </div>
-                    <div className="text-[11px] text-[#64748B] leading-relaxed">
-                        AI 會依用途挑 4 款風格，搭配不同造字手法、意象和顏色，按下方按鈕一次生成 4 張。挑一張喜歡的，就能在結果視窗裡繼續精修。
+                        <input value={cfg.brief ?? ''} onChange={e => onChange({ brief: e.target.value })} placeholder="賣什麼、想要什麼感覺。例：日式茶館，安靜、有山有海" className={input} />
                     </div>
                 </div>
             ) : (

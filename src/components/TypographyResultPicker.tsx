@@ -1,4 +1,4 @@
-// 生成結果視窗裡的「標準字」延伸列：選一張 → 高清精修／同款變化／微調／換一批
+// 生成結果視窗裡的「標準字」延伸列：選一張 → 改字形／換外觀（主線），再來 4 張類似的／重新提案（次要）
 // 延伸一律把選中的那張當參考圖送進模型，確保出來的和你挑的是同一個設計。
 import React, { useEffect, useState } from 'react';
 import type { TypographyConfig } from '../skills/typography/compiler';
@@ -7,7 +7,6 @@ import { DEFAULT_FINISH, finishLabel, isDefaultFinish, type TypographyFinish } f
 import { FinishPicker } from './TypographyFinishPicker';
 
 export type TypographyResultAction =
-    | { kind: 'hd'; index: number; cell?: number }
     | { kind: 'variants'; index: number; cell?: number }
     | { kind: 'tweak'; index: number; cell?: number; changes: string[]; patch: Partial<TypographyConfig> }
     | { kind: 'finish'; index: number; cell?: number; finish: TypographyFinish }
@@ -49,7 +48,7 @@ interface Props {
 
 export const BOARD_CELLS = ['左上', '右上', '左下', '右下'];
 
-export const TypographyResultPicker: React.FC<Props> = ({ cfg, picked, total, busy, classic, board, cellNames, onAction }) => {
+export const TypographyResultPicker: React.FC<Props> = ({ cfg, picked, busy, classic, board, cellNames, onAction }) => {
     const [cell, setCell] = useState(0);
     const [tweaks, setTweaks] = useState<Tweak[]>([]);
     const [colors, setColors] = useState<[string, string] | null>(null);
@@ -80,10 +79,7 @@ export const TypographyResultPicker: React.FC<Props> = ({ cfg, picked, total, bu
     const tabBtn = (on: boolean) => `flex-1 py-1.5 rounded-lg text-[12px] font-semibold transition-all ${on ? 'bg-white text-[#1D1D1F] shadow-sm' : 'text-[#86868B] hover:text-[#1D1D1F]'}`;
     const cellArg = board ? cell : undefined;
     return (
-        <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-[#E2E8F0] bg-[#FAFAFB] p-3.5">
-            <div className="text-[12px] font-bold text-[#1D1D1F]">
-                {total > 1 ? <>用 <span className="text-[#AF52DE]">{resultLabel(picked, total)}</span> 繼續做<span className="font-normal text-[#86868B]">（點上面的圖可換一張）</span></> : '用這張繼續做'}
-            </div>
+        <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-[#E2E8F0] bg-white p-3.5">
             {board && (
                 <div>
                     <div className="text-[11px] font-bold text-[#86868B] mb-1.5">先選要延伸哪一格（會做成單一字標）</div>
@@ -96,19 +92,10 @@ export const TypographyResultPicker: React.FC<Props> = ({ cfg, picked, total, bu
                     </div>
                 </div>
             )}
-            <div className="grid grid-cols-3 gap-2">
-                <button type="button" disabled={busy} onClick={() => onAction({ kind: 'hd', index: picked, cell: cellArg })}
-                    className={`${btn} bg-[#1D1D1F] text-white hover:bg-black`}>高清精修<span className={`${sub} opacity-70`}>同一張放大、修邊・1 張</span></button>
-                <button type="button" disabled={busy} onClick={() => onAction({ kind: 'variants', index: picked, cell: cellArg })}
-                    className={`${btn} border border-[#E2E8F0] bg-white text-[#1D1D1F] hover:border-[#C4B5FD]`}>同款變化<span className={`${sub} text-[#86868B]`}>設計不變、細節小改・4 張</span></button>
-                <button type="button" disabled={busy} onClick={() => onAction({ kind: 'another' })}
-                    className={`${btn} border border-[#E2E8F0] bg-white text-[#1D1D1F] hover:border-[#C4B5FD]`}>{classic ? '同設定再生成' : '換一批方向'}<span className={`${sub} text-[#86868B]`}>{classic ? '不參考這張' : '全新提案'}・{classic ? (cfg.classicCount ?? 1) : 4} 張</span></button>
-            </div>
-
-            <div className="rounded-xl bg-white border border-[#E2E8F0] p-2.5 flex flex-col gap-2.5">
+            <div className="flex flex-col gap-2.5">
                 <div className="flex gap-1 p-0.5 rounded-xl bg-[#F1F5F9]">
-                    <button type="button" aria-pressed={tab === 'edit'} onClick={() => setTab('edit')} className={tabBtn(tab === 'edit')}>修改這張</button>
-                    <button type="button" aria-pressed={tab === 'finish'} onClick={() => setTab('finish')} className={tabBtn(tab === 'finish')}>換顏色・材質</button>
+                    <button type="button" aria-pressed={tab === 'edit'} onClick={() => setTab('edit')} className={tabBtn(tab === 'edit')}>改字形</button>
+                    <button type="button" aria-pressed={tab === 'finish'} onClick={() => setTab('finish')} className={tabBtn(tab === 'finish')}>換外觀</button>
                 </div>
                 {tab === 'edit' && (<>
                     <div>
@@ -153,7 +140,15 @@ export const TypographyResultPicker: React.FC<Props> = ({ cfg, picked, total, bu
                     </button>
                 </>)}
             </div>
-            <div className="text-[10.5px] text-[#86868B] -mt-1">往下做時，選的那張會先自動放進畫布，不會不見。</div>
+            <div className="flex items-center justify-center gap-2 text-[12px]">
+                <button type="button" disabled={busy} onClick={() => onAction({ kind: 'variants', index: picked, cell: cellArg })}
+                    className="px-3 py-1.5 rounded-lg font-semibold text-[#475569] hover:text-[#7E22CE] hover:bg-purple-50 disabled:opacity-50 transition-all">再來 4 張類似的</button>
+                <span className="text-[#CBD5E1]">｜</span>
+                <button type="button" disabled={busy} onClick={() => onAction({ kind: 'another' })}
+                    className="px-3 py-1.5 rounded-lg font-semibold text-[#475569] hover:text-[#7E22CE] hover:bg-purple-50 disabled:opacity-50 transition-all">
+                    {classic ? `同設定再生成 ${cfg.classicCount ?? 1} 張` : '重新提案 4 張'}
+                </button>
+            </div>
         </div>
     );
 };

@@ -7,7 +7,9 @@ import { TECHNIQUES, techniqueById } from './techniques';
 import { HIDDEN_STYLE_CATEGORIES } from './styles';
 import type { TypographyLang } from './glyphLock';
 
-export type TypographyUsage = 'food' | 'beauty' | 'tech' | 'promo' | 'culture' | 'kids' | 'social' | 'brand';
+export type TypographyUsage =
+    | 'general' | 'food' | 'beauty' | 'fashion' | 'tech' | 'culture' | 'kids'
+    | 'travel' | 'sport' | 'health' | 'home' | 'promo' | 'social';
 
 interface UsagePreset {
     id: TypographyUsage;
@@ -18,9 +20,15 @@ interface UsagePreset {
     palettes: Array<[string, string]>;
 }
 
+// 用途＝「這是什麼行業」；最後兩個（活動標題、頻道・節目名稱）是特例：不是行業，但字形需求差很多
 export const USAGE_PRESETS: UsagePreset[] = [
     {
-        id: 'food', label: '餐飲',
+        id: 'general', label: '不限',
+        pool: ['dna-shared-ligature', 'geo-monoline', 'dna-soft-sharp-tilt', 'dna-script-signature', 'mincho-dot'],
+        palettes: [['#1A1A1A', '#E4572E'], ['#0F2A44', '#C8963E'], ['#2B2B2B', '#2BB673']],
+    },
+    {
+        id: 'food', label: '餐飲・咖啡茶飲',
         pool: ['dna-sharp-curve-symbol', 'motif-swap', 'rounded-pop', 'dna-brush-rustic', 'dna-soft-sharp-tilt'],
         palettes: [['#2B1A12', '#D9822B'], ['#1F4D3A', '#FF7A1A'], ['#7A1F1F', '#F2C14E']],
     },
@@ -30,14 +38,14 @@ export const USAGE_PRESETS: UsagePreset[] = [
         palettes: [['#3A2E2A', '#E46A8A'], ['#1A1A1A', '#C8A27A'], ['#5B4B8A', '#F2B8C6']],
     },
     {
-        id: 'tech', label: '科技',
-        pool: ['geo-monoline', 'dna-sharp-curve-symbol', 'pixel-grid'],
-        palettes: [['#0F172A', '#22D3EE'], ['#1E1B4B', '#A3E635'], ['#111111', '#3D7BFF']],
+        id: 'fashion', label: '時尚服飾',
+        pool: ['dna-hairline-tall', 'art-deco', 'signature', 'dna-soft-sharp-tilt', 'geo-monoline'],
+        palettes: [['#111111', '#B08D57'], ['#2A2A2A', '#E8D5C4'], ['#1C2B4A', '#D94F4F']],
     },
     {
-        id: 'promo', label: '活動促銷',
-        pool: ['promo-italic', 'sticker-outline', 'dna-street-bounce', 'bubble-cartoon', 'rounded-pop'],
-        palettes: [['#E11D48', '#FACC15'], ['#1D4ED8', '#FF8A00'], ['#111111', '#FF3DA5']],
+        id: 'tech', label: '科技・3C',
+        pool: ['geo-monoline', 'dna-sharp-curve-symbol', 'pixel-grid', 'dna-shared-ligature'],
+        palettes: [['#0F172A', '#22D3EE'], ['#1E1B4B', '#A3E635'], ['#111111', '#3D7BFF']],
     },
     {
         id: 'culture', label: '文創藝文',
@@ -45,23 +53,45 @@ export const USAGE_PRESETS: UsagePreset[] = [
         palettes: [['#1E3B34', '#C8963E'], ['#1A1A1A', '#E4572E'], ['#2E2A6B', '#D9A441']],
     },
     {
-        id: 'kids', label: '親子可愛',
+        id: 'kids', label: '親子・童趣',
         pool: ['bubble-cartoon', 'rounded-pop', 'motif-swap', 'sticker-outline'],
         palettes: [['#2E2A6B', '#FF6FA5'], ['#0E7490', '#FDBA74'], ['#6D28D9', '#FDE047']],
     },
     {
-        id: 'social', label: '社群頻道',
+        id: 'travel', label: '旅遊戶外',
+        pool: ['dna-soft-sharp-tilt', 'brush-modern', 'motif-swap', 'signature', 'geo-monoline'],
+        palettes: [['#1F4D3A', '#F2A541'], ['#0E4C6B', '#F4D35E'], ['#3B2F2F', '#7FB069']],
+    },
+    {
+        id: 'sport', label: '運動健身',
+        pool: ['promo-italic', 'dna-sharp-curve-symbol', 'brush-modern', 'dna-street-bounce'],
+        palettes: [['#111111', '#C6FF3D'], ['#0B1F4B', '#FF5A1F'], ['#1A1A1A', '#00C2FF']],
+    },
+    {
+        id: 'health', label: '健康醫療',
+        pool: ['geo-monoline', 'rounded-pop', 'dna-soft-sharp-tilt', 'mincho-dot'],
+        palettes: [['#0F4C5C', '#5FC9B5'], ['#1D3557', '#7BC67E'], ['#264653', '#E9A23B']],
+    },
+    {
+        id: 'home', label: '居家生活',
+        pool: ['dna-script-signature', 'rounded-pop', 'motif-swap', 'hairline-song', 'dna-soft-sharp-tilt'],
+        palettes: [['#4A3B32', '#D8A47F'], ['#2F3E46', '#E07A5F'], ['#5C4D3C', '#A3B18A']],
+    },
+    {
+        id: 'promo', label: '活動標題',
+        pool: ['promo-italic', 'sticker-outline', 'dna-street-bounce', 'bubble-cartoon', 'rounded-pop'],
+        palettes: [['#E11D48', '#FACC15'], ['#1D4ED8', '#FF8A00'], ['#111111', '#FF3DA5']],
+    },
+    {
+        id: 'social', label: '頻道・節目名稱',
         pool: ['dna-street-bounce', 'brush-modern', 'sticker-outline', 'dna-sharp-curve-symbol', 'promo-italic'],
         palettes: [['#FFFFFF', '#C6FF3D'], ['#111111', '#FF4D2E'], ['#1E1B4B', '#3DE3FF']],
     },
-    {
-        id: 'brand', label: '品牌 Logo',
-        pool: ['dna-shared-ligature', 'geo-monoline', 'dna-soft-sharp-tilt', 'dna-script-signature'],
-        palettes: [['#1A1A1A', '#E4572E'], ['#0F2A44', '#C8963E'], ['#2B2B2B', '#2BB673']],
-    },
 ];
 
-export const getUsagePreset = (id: string | undefined) => USAGE_PRESETS.find(u => u.id === id) ?? USAGE_PRESETS[USAGE_PRESETS.length - 1];
+/** 舊便利貼存的是「品牌 Logo」（brand）→ 對應到「不限」；找不到也用「不限」 */
+export const getUsagePreset = (id: string | undefined) =>
+    USAGE_PRESETS.find(u => u.id === (id === 'brand' ? 'general' : id)) ?? USAGE_PRESETS[0];
 
 export interface ProposalPlan {
     styleIds: string[];
