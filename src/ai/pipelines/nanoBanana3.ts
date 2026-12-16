@@ -248,6 +248,84 @@ function closestNb3Ratio(w: number, h: number): string {
     return best;
 }
 
+/** 0–1 比例的框（x、y 為左上角） */
+export type Nb3Box = { x: number; y: number; w: number; h: number };
+
+/**
+ * 把來源補邊成 NB3 支援的比例。
+ *
+ * 舊做法是送「最接近」的比例，拆完再把每層硬拉回原圖尺寸——比例不在清單上時寬高
+ * 用不同倍率縮放，每層都被壓扁或拉長（1000×700 送 3:2 就會變形約 5%），之後的
+ * 對位只能修等比縮放與位移，修不掉這種變形。改成在短邊兩側補邊到剛好是支援的比例，
+ * 拆完把補的部分裁掉：整個過程只有等比縮放。補邊用邊緣像素延伸，讓模型當成背景延續。
+ */
+async function padToNb3Ratio(img: HTMLImageElement, W: number, H: number) {
+    const ratio = closestNb3Ratio(W, H);
+    const [a, b] = ratio.split(':').map(Number);
+    const r = a / b;
+    if (Math.abs(Math.log(W / H) - Math.log(r)) < 0.005) {
+        return { ratio, PW: W, PH: H, ox: 0, oy: 0, padded: false as const };
+    }
+    // 只補一個方向：來源比目標寬 → 補上下；比目標窄 → 補左右
+    const PW = W / H > r ? W : Math.round(H * r);
+    const PH = W / H > r ? Math.round(W / r) : H;
+    return { ratio, PW, PH, ox: Math.floor((PW - W) / 2), oy: Math.floor((PH - H) / 2), padded: true as const };
+}
+
+function drawPadded(img: HTMLImageElement, W: number, H: number, pad: { PW: number; PH: number; ox: number; oy: number }) {
+    const { canvas, ctx } = canvasOf(pad.PW, pad.PH);
+    const { PW, PH, ox, oy } = pad;
+    if (oy > 0) {
+        ctx.drawImage(img, 0, 0, W, 1, ox, 0, W, oy);                    // 上：延伸第一列
+        ctx.drawImage(img, 0, H - 1, W, 1, ox, oy + H, W, PH - oy - H);  // 下：延伸最後一列
+    }
+    if (ox > 0) {
+        ctx.drawImage(img, 0, 0, 1, H, 0, oy, ox, H);                    // 左：延伸第一欄
+        ctx.drawImage(img, W - 1, 0, 1, H, ox + W, oy, PW - ox - W, H);  // 右：延伸最後一欄
+    }
+    ctx.drawImage(img, ox, oy, W, H);
+    return canvas;
+}
+
+const BOX_COLORS = ['#E11D48', '#2563EB', '#16A34A', '#D97706', '#7C3AED', '#0891B2'];
+
+/**
+ * 第二張輸入圖：在（補邊後的）來源上畫編號框，框 N 標出第 N 個前景層的物件。
+ * 官方與範例專案的做法：乾淨原圖放第一張、標記圖放第二張，請模型只從第一張取像素，
+ * 紅框就不會滲進結果。用來解決拿錯相似物件、兩個物件合成一層、層的順序對不上。
+ */
+function drawNumberedBoxes(base: HTMLCanvasElement, boxes: Array<Nb3Box | undefined>, W: number, H: number, pad: { PW: number; PH: number; ox: number; oy: number }): string {
+    const { canvas, ctx } = canvasOf(pad.PW, pad.PH);
+    ctx.drawImage(base, 0, 0);
+    const short = Math.min(pad.PW, pad.PH);
+    const stroke = Math.max(4, Math.round(short * 0.006));
+    const font = Math.max(18, Math.round(short * 0.04));
+    boxes.forEach((box, i) => {
+        if (!box) return;
+        // 框略放大 2%，讓物件完整落在框內
+        const m = 0.02;
+        const x0 = Math.max(0, box.x - m), y0 = Math.max(0, box.y - m);
+        const x1 = Math.min(1, box.x + box.w + m), y1 = Math.min(1, box.y + box.h + m);
+        const x = pad.ox + x0 * W, y = pad.oy + y0 * H, w = (x1 - x0) * W, h = (y1 - y0) * H;
+        const color = BOX_COLORS[i % BOX_COLORS.length];
+        ctx.lineWidth = stroke;
+        ctx.strokeStyle = color;
+        ctx.strokeRect(x, y, w, h);
+        const label = String(i + 1);
+        ctx.font = `bold ${font}px sans-serif`;
+        const tw = ctx.measureText(label).width + font * 0.6;
+        const th = font * 1.3;
+        // 編號標籤放在框的左上角外側；貼到畫面頂端時改放內側
+        const ty = y - th >= 0 ? y - th : y;
+        ctx.fillStyle = color;
+        ctx.fillRect(x, ty, tw, th);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, x + font * 0.3, ty + th / 2);
+    });
+    return canvas.toDataURL('image/png');
+}
+
 export interface Nb3LayerResult {
     /** 由下到上；第 0 層為補好的背景（不透明），其餘為透明主體層 */
     layers: string[];
@@ -265,7 +343,12 @@ export async function nb3DecomposeLayers(
     opts: { layerCount?: number; hint?: string; includeBackground?: boolean } = {},
 ): Promise<Nb3LayerResult> {
     const raw = await decomposeRaw(src, engine, opts);
-    const fg = raw.dedupedFg.filter((l): l is string => l !== null);
+    let fg = raw.dedupedFg.filter((l): l is string => l !== null);
+    try {
+        fg = (await restoreSourceFidelity(fg, await loadImage(src), raw.width, raw.height)).layers.map((l, i) => l ?? fg[i]);
+    } catch (error) {
+        console.warn('[NB3 拆層] 原圖保真失敗，沿用模型輸出', error);
+    }
     const result = opts.includeBackground === false ? fg : [raw.background, ...fg];
     return { layers: result, width: raw.width, height: raw.height };
 }
@@ -274,14 +357,28 @@ export async function nb3DecomposeLayers(
 async function decomposeRaw(
     src: string,
     engine: { apiKey: string; model?: string },
-    opts: { layerCount?: number; hint?: string },
+    opts: { layerCount?: number; hint?: string; boxes?: Array<Nb3Box | undefined> },
 ): Promise<{ background: string; dedupedFg: Array<string | null>; compositeIdx: Set<number>; width: number; height: number }> {
     const img = await loadImage(src);
     const W = img.naturalWidth, H = img.naturalHeight;
     const n = Math.min(6, Math.max(3, Math.round(opts.layerCount ?? 4)));
+    const pad = await padToNb3Ratio(img, W, H);
+    const paddedCanvas = drawPadded(img, W, H, pad);
+    const sendSrc = pad.padded ? paddedCanvas.toDataURL('image/png') : src;
+    const hasBoxes = !!opts.boxes?.some(Boolean);
+    const marked = hasBoxes ? drawNumberedBoxes(paddedCanvas, opts.boxes!, W, H, pad) : null;
     const prompt = [
-        `Decompose this image into ${n} separate full-canvas registered layers, keeping every element at its EXACT original pixel coordinates, scale and rotation.`,
+        hasBoxes
+            ? 'Image 1 is the clean source image to decompose. Image 2 is the SAME image with numbered colored boxes drawn on it, used only as a map: box N marks the element that goes into foreground layer N. ' +
+              'Take every pixel from Image 1 only. The boxes, numbers and their colors are annotations: never draw them in any layer. ' +
+              'A box only shows roughly where its element is: the layer must contain the whole element even where it extends past the box, and nothing else that happens to fall inside the box. Layers without a box follow their text description.'
+            : '',
+        `Decompose ${hasBoxes ? 'Image 1' : 'this image'} into ${n} separate full-canvas registered layers, keeping every element at its EXACT original pixel coordinates, scale and rotation. Do not re-center, enlarge, shrink or crop any layer.`,
         'Layer 0 is the background with the removed subjects naturally inpainted; layers 1+ are the main subjects/elements on fully transparent backgrounds (RGBA), ordered back to front.',
+        // 官方與實測範例幾乎都會寫的三件事：被擋住的部分要補、陰影歸誰、內部空隙要透明
+        'Hidden parts: where a listed element is partly covered by another listed element, reconstruct its hidden part so the element is complete on its own layer; also reconstruct the background behind every removed element.',
+        "Shadows: an element's own cast and contact shadow belongs to that element's layer as a soft, semi-transparent shadow, and must be removed from the background layer, so moving the element never leaves a duplicate shadow behind.",
+        'Openings: keep gaps and holes inside an element (handles, loops, between limbs, inside letters) fully transparent in its layer, showing nothing of the background.',
         'Do not redraw, restyle, recolor or move anything; the layers stacked together must reproduce the original image.',
         // NB3 會重新畫每一層，常把淡彩／低彩度的原圖畫成高對比（頭髮變黑、食物變深）→ 明確要求色調照抄
         'COLOR FIDELITY IS CRITICAL: copy every pixel\'s color exactly as it appears in the source — same hue, saturation, brightness and contrast.',
@@ -294,19 +391,20 @@ async function decomposeRaw(
 
     const layers = await runImageInteraction(engine.apiKey, {
         model: engine.model,
-        input: [imageInput(src), { type: 'text', text: prompt }],
+        input: [imageInput(sendSrc), ...(marked ? [imageInput(marked)] : []), { type: 'text', text: prompt }],
         // 官方：拆層不可設 background=transparent（會讓背景層也變透明）
-        responseFormat: { mime_type: 'image/png', image_size: '2K', aspect_ratio: closestNb3Ratio(W, H) },
+        responseFormat: { mime_type: 'image/png', image_size: '2K', aspect_ratio: pad.ratio },
         generationConfig: { thinking_level: 'high' },
     });
     if (layers.length < 2) throw new Error('Nano Banana 3 未回傳圖層');
 
-    // 對齊回來源尺寸（模型輸出是 2K 檔位）
+    // 對齊回來源尺寸：先等比縮到補邊後的畫布（比例相同，不會變形），再裁掉補的邊
     const resized = await Promise.all(layers.map(async (l) => {
         const li = await loadImage(l);
-        if (li.naturalWidth === W && li.naturalHeight === H) return l;
+        if (!pad.padded && li.naturalWidth === W && li.naturalHeight === H) return l;
+        const sx = li.naturalWidth / pad.PW, sy = li.naturalHeight / pad.PH;
         const c = canvasOf(W, H);
-        c.ctx.drawImage(li, 0, 0, W, H);
+        c.ctx.drawImage(li, pad.ox * sx, pad.oy * sy, W * sx, H * sy, 0, 0, W, H);
         return c.canvas.toDataURL('image/png');
     }));
     // 除錯：在主控台設 window.__nb3Debug = [] 可保留模型原始輸出（去色邊／去重之前）
@@ -317,6 +415,133 @@ async function decomposeRaw(
     // 模型偶爾多回一張「整組前景合併」的圖層（例：人物＋桌子＋招牌一起），與單獨的層重複 → 去重
     const { layers: dedupedFg, compositeIdx } = await dedupeForegroundLayers(cleanFg, W, H);
     return { background: resized[0], dedupedFg, compositeIdx, width: W, height: H };
+}
+
+// ─────────────────── 原圖保真：校色＋可見處換回原圖像素 ───────────────────
+//
+// NB3 是把每一層重新畫一次，位置已經對得很準，但顏色會漂（實測：拿掉頭帶後臉從
+// 白色 253 變成淡膚色 255,235,226）。改提示詞擋不住，所以在合成端修正：
+//  1. 校色：在「本層看得到」的像素上比對 AI 顏色與原圖顏色，依 AI 顏色分箱統計偏移量，
+//     套到整層（包含補畫出來的被遮住部分），可見處與補畫處才不會有色差。
+//  2. 換像素：本層看得到的地方直接換回原圖像素（保留 AI 的透明度與邊緣）。
+// 「看得到」＝本層不透明、且沒有被排在它前面的層蓋住；再往內縮兩像素避開邊緣。
+// 只在校色後與原圖相差不大的地方換，位置偏一兩個像素時才不會把鄰近物件的顏色帶進來。
+// 純本機運算，不多呼叫 API。
+
+const FID_BIN = 16;            // 每通道分 16 箱（4096 箱）
+const FID_MIN_SAMPLES = 6;     // 一箱至少幾個樣本才採信
+const FID_PAIR_MAX_DIFF = 110; // 估偏移時，AI 與原圖差太多的樣本（多半是對位邊緣）不採用
+const FID_SWAP_MAX_DIFF = 48;  // 校色後與原圖差在這以內才換成原圖像素
+const FID_SOLID = 200, FID_COVER = 40;
+
+export interface FidelityStats { visible: number; swapped: number; corrected: number; bins: number }
+
+/**
+ * @param layers 全畫布（W×H）前景層 data URL，由後到前；null 為失敗層（跳過、也不遮擋）
+ * @returns 修正後的層（同順序）與每層統計
+ */
+export async function restoreSourceFidelity(
+    layers: Array<string | null>,
+    srcImg: HTMLImageElement,
+    W: number,
+    H: number,
+): Promise<{ layers: Array<string | null>; stats: Array<FidelityStats | null> }> {
+    const N = W * H;
+    const src = canvasOf(W, H);
+    src.ctx.drawImage(srcImg, 0, 0, W, H);
+    const S = src.ctx.getImageData(0, 0, W, H).data;
+    const datas = await Promise.all(layers.map(async l => {
+        if (!l) return null;
+        const c = canvasOf(W, H);
+        c.ctx.drawImage(await loadImage(l), 0, 0, W, H);
+        return { c, img: c.ctx.getImageData(0, 0, W, H) };
+    }));
+    // 由前往後累積「被前面的層蓋住」
+    const coveredByFront: Uint8Array[] = new Array(layers.length);
+    const acc = new Uint8Array(N);
+    for (let k = layers.length - 1; k >= 0; k--) {
+        coveredByFront[k] = acc.slice();
+        const d = datas[k]?.img.data;
+        if (d) for (let p = 0; p < N; p++) if (d[p * 4 + 3] >= FID_COVER) acc[p] = 1;
+    }
+
+    const bin = (r: number, g: number, b: number) => ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+    const out: Array<string | null> = [];
+    const stats: Array<FidelityStats | null> = [];
+    for (let k = 0; k < layers.length; k++) {
+        const entry = datas[k];
+        if (!entry) { out.push(null); stats.push(null); continue; }
+        const d = entry.img.data;
+        const cover = coveredByFront[k];
+        // 看得到的像素，往內縮 2 像素
+        let vis = new Uint8Array(N);
+        for (let p = 0; p < N; p++) vis[p] = d[p * 4 + 3] >= FID_SOLID && !cover[p] && S[p * 4 + 3] >= FID_SOLID ? 1 : 0;
+        for (let pass = 0; pass < 2; pass++) {
+            const next = new Uint8Array(N);
+            for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+                const p = y * W + x;
+                next[p] = vis[p] & vis[p - 1] & vis[p + 1] & vis[p - W] & vis[p + W];
+            }
+            vis = next;
+        }
+        // 依 AI 顏色分箱，統計原圖與 AI 的平均差
+        const cnt = new Uint32Array(FID_BIN ** 3);
+        const sum = new Float64Array(FID_BIN ** 3 * 3);
+        let visible = 0;
+        for (let p = 0; p < N; p++) {
+            if (!vis[p]) continue;
+            visible++;
+            const i = p * 4;
+            const dr = S[i] - d[i], dg = S[i + 1] - d[i + 1], db = S[i + 2] - d[i + 2];
+            if (Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db)) > FID_PAIR_MAX_DIFF) continue;
+            const bi = bin(d[i], d[i + 1], d[i + 2]);
+            cnt[bi]++; sum[bi * 3] += dr; sum[bi * 3 + 1] += dg; sum[bi * 3 + 2] += db;
+        }
+        if (visible < 50) { out.push(layers[k]); stats.push({ visible, swapped: 0, corrected: 0, bins: 0 }); continue; }
+        let bins = 0;
+        const off = new Float32Array(FID_BIN ** 3 * 3);
+        const has = new Uint8Array(FID_BIN ** 3);
+        for (let bi = 0; bi < cnt.length; bi++) {
+            if (cnt[bi] < FID_MIN_SAMPLES) continue;
+            has[bi] = 1; bins++;
+            off[bi * 3] = sum[bi * 3] / cnt[bi]; off[bi * 3 + 1] = sum[bi * 3 + 1] / cnt[bi]; off[bi * 3 + 2] = sum[bi * 3 + 2] / cnt[bi];
+        }
+        // 沒有樣本的箱：取相鄰一格內有樣本的箱平均（補畫處常出現可見處沒有的相近色）
+        const lookup = (r: number, g: number, b: number): [number, number, number] | null => {
+            const bi = bin(r, g, b);
+            if (has[bi]) return [off[bi * 3], off[bi * 3 + 1], off[bi * 3 + 2]];
+            const R = r >> 4, G = g >> 4, B = b >> 4;
+            let n = 0, a = 0, c2 = 0, e = 0;
+            for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) {
+                const rr = R + x, gg = G + y, bb = B + z;
+                if (rr < 0 || gg < 0 || bb < 0 || rr >= FID_BIN || gg >= FID_BIN || bb >= FID_BIN) continue;
+                const j = (rr << 8) | (gg << 4) | bb;
+                if (!has[j]) continue;
+                n++; a += off[j * 3]; c2 += off[j * 3 + 1]; e += off[j * 3 + 2];
+            }
+            return n ? [a / n, c2 / n, e / n] : null;
+        };
+        let swapped = 0, corrected = 0;
+        for (let p = 0; p < N; p++) {
+            const i = p * 4;
+            if (d[i + 3] < 8) continue;
+            const o = lookup(d[i], d[i + 1], d[i + 2]);
+            if (o) {
+                d[i] = Math.max(0, Math.min(255, Math.round(d[i] + o[0])));
+                d[i + 1] = Math.max(0, Math.min(255, Math.round(d[i + 1] + o[1])));
+                d[i + 2] = Math.max(0, Math.min(255, Math.round(d[i + 2] + o[2])));
+                corrected++;
+            }
+            if (vis[p] && Math.max(Math.abs(S[i] - d[i]), Math.abs(S[i + 1] - d[i + 1]), Math.abs(S[i + 2] - d[i + 2])) <= FID_SWAP_MAX_DIFF) {
+                d[i] = S[i]; d[i + 1] = S[i + 1]; d[i + 2] = S[i + 2];
+                swapped++;
+            }
+        }
+        entry.c.ctx.putImageData(entry.img, 0, 0);
+        out.push(entry.c.canvas.toDataURL('image/png'));
+        stats.push({ visible, swapped, corrected, bins });
+    }
+    return { layers: out, stats };
 }
 
 // ─────────────────── 前景層邊緣淨化（去溢色） ───────────────────
@@ -572,6 +797,7 @@ const REG_RES = 256;          // 比對用的低解析度長邊
 const REG_SAMPLES = 500;
 const REG_SCALE_MIN = 0.6, REG_SCALE_MAX = 1.4;
 const REG_MAX_SHIFT = 0.25;   // 中心最多偏移畫面的 25%
+
 const REG_MIN_GAIN_RATIO = 0.25; // 吻合度至少改善 25%
 const REG_SINGLE_OBJECT = 0.9;   // 最大連通塊占全部不透明像素的比例
 
@@ -613,6 +839,7 @@ type Trimmed = { src: string; x: number; y: number; w: number; h: number };
  * 被遮住、由模型補畫的部分對不上也不會主導結果）。明顯更好才套用，否則維持原位。
  */
 export async function registerLayerToSource(t: Trimmed, srcImg: HTMLImageElement, W: number, H: number): Promise<Trimmed> {
+    const scaleMin = REG_SCALE_MIN, scaleMax = REG_SCALE_MAX, maxShift = REG_MAX_SHIFT;
     const f = REG_RES / Math.max(W, H);
     const sw = Math.max(1, Math.round(W * f)), sh = Math.max(1, Math.round(H * f));
     const sc = canvasOf(sw, sh);
@@ -651,8 +878,8 @@ export async function registerLayerToSource(t: Trimmed, srcImg: HTMLImageElement
     let best = { X: t.x * f, Y: t.y * f, s: 1, v: identity };
     // 只在模型原本位置附近找（中心位移 ≤ 畫面 25%），避免多物件層對到遠處相似的東西
     const cx0 = t.x * f + lw / 2, cy0 = t.y * f + lh / 2;
-    const rx = sw * REG_MAX_SHIFT, ry = sh * REG_MAX_SHIFT;
-    for (let s = REG_SCALE_MIN; s <= REG_SCALE_MAX + 1e-9; s += 0.025) {
+    const rx = sw * maxShift, ry = sh * maxShift;
+    for (let s = scaleMin; s <= scaleMax + 1e-9; s += 0.01) {
         for (let dy = -ry; dy <= ry; dy += 2) {
             for (let dx = -rx; dx <= rx; dx += 2) {
                 const X = cx0 + dx - (lw * s) / 2, Y = cy0 + dy - (lh * s) / 2;
@@ -662,7 +889,7 @@ export async function registerLayerToSource(t: Trimmed, srcImg: HTMLImageElement
         }
     }
     const c0 = { ...best };
-    for (let s = c0.s - 0.03; s <= c0.s + 0.03 + 1e-9; s += 0.005) {
+    for (let s = Math.max(scaleMin, c0.s - 0.03); s <= Math.min(scaleMax, c0.s + 0.03) + 1e-9; s += 0.005) {
         for (let Y = c0.Y - 3; Y <= c0.Y + 3; Y += 0.5) {
             for (let X = c0.X - 3; X <= c0.X + 3; X += 0.5) {
                 const v = score(X, Y, s);
@@ -705,15 +932,16 @@ async function splitOnce(
     engine: { apiKey: string; model?: string },
     labels: string[],
     extraHint?: string,
+    boxes?: Array<Nb3Box | undefined>,
 ): Promise<{ background: string; fg: Array<string | null>; W: number; H: number }> {
     const n = labels.length;
     const hint = [
         `Return exactly ${n} foreground layers after the background layer, one per element, in exactly this order:`,
-        labels.map((l, i) => `(${i + 1}) ${l}`).join('; ') + '.',
+        labels.map((l, i) => `(${i + 1}) ${l}${boxes?.[i] ? ` [box ${i + 1}]` : ''}`).join('; ') + '.',
         'Anything not listed belongs to the background layer. Do not add extra layers.',
         extraHint || '',
     ].filter(Boolean).join(' ');
-    const raw = await decomposeRaw(src, engine, { layerCount: n + 1, hint });
+    const raw = await decomposeRaw(src, engine, { layerCount: n + 1, hint, boxes });
     // 對應標籤：移除重複層後剩下的數量 ≥ 標籤數 → 多出來的是合併層，依剩下的順序對應；
     // 否則保留原位置（被移除的位置當成該物件失敗），避免後面的層全部錯位
     let keptIdx = raw.dedupedFg.map((l, i) => (l ? i : -1)).filter(i => i >= 0);
@@ -739,7 +967,13 @@ async function splitOnce(
 export async function nb3SplitToLayerResults(
     src: string,
     engine: { apiKey: string; model?: string },
-    opts: { labels: string[]; includeBackground: boolean; extraHint?: string },
+    opts: {
+        labels: string[];
+        includeBackground: boolean;
+        extraHint?: string;
+        /** 與 labels 對應的規劃框（0–1 比例）；有框的層會在第二張輸入圖上畫出編號框 */
+        boxes?: Array<Nb3Box | undefined>;
+    },
 ): Promise<Nb3Layer[]> {
     const total = opts.labels.length;
     const batches: Array<{ start: number; labels: string[]; catchAll: boolean }> = [];
@@ -758,10 +992,23 @@ export async function nb3SplitToLayerResults(
     const outs = await Promise.all(batches.map(b => {
         const others = opts.labels.filter((_, i) => i < b.start || i >= b.start + b.labels.length);
         const filler = others.length ? nb3OthersLabel(others) : '"any tiny leftover detail (throwaway layer, may be empty); do not move anything else out of the background"';
-        return splitOnce(src, engine, b.catchAll ? [...b.labels, filler] : b.labels, opts.extraHint);
+        // 每批各自從 1 開始編號；最後的「其他／剩餘」層不畫框
+        const batchBoxes = opts.boxes?.slice(b.start, b.start + b.labels.length);
+        return splitOnce(src, engine, b.catchAll ? [...b.labels, filler] : b.labels, opts.extraHint, batchBoxes);
     }));
     const { W, H } = outs[0];
     const srcImg = await loadImage(src);
+
+    // 依規劃順序（由後往前）排好每一層，做原圖保真修正（校色＋可見處換回原圖像素）
+    const ordered: Array<string | null> = new Array(total).fill(null);
+    batches.forEach((b, bi) => b.labels.forEach((_, i) => { ordered[b.start + i] = outs[bi].fg[i] ?? null; }));
+    try {
+        const fixed = await restoreSourceFidelity(ordered, srcImg, W, H);
+        fixed.layers.forEach((l, idx) => { ordered[idx] = l; });
+        console.info('[NB3 拆層] 原圖保真', fixed.stats.map((st, idx) => st && `${opts.labels[idx]}：換回 ${st.swapped}／可見 ${st.visible}`).filter(Boolean));
+    } catch (error) {
+        console.warn('[NB3 拆層] 原圖保真失敗，沿用模型輸出', error);
+    }
 
     const results: Nb3Layer[] = [];
     if (opts.includeBackground && outs[0].background) {
@@ -773,14 +1020,16 @@ export async function nb3SplitToLayerResults(
     }
     for (let bi = 0; bi < batches.length; bi++) {
         const b = batches[bi];
-        const fg = outs[bi].fg;
         for (let i = 0; i < b.labels.length; i++) { // 「其他批次的物件」在最後，不會被取到
-            const layer = fg[i];
+            const layer = ordered[b.start + i];
             if (!layer) continue; // 重複層已移除：交由呼叫端標成失敗
             const trimmed = await trimToContent(layer, W, H);
             if (!trimmed) continue; // 空層：交由呼叫端標成失敗
-            // NB3 是重新生成每一層，常把物件畫大／畫偏 → 跟原圖比對後重新對位
-            const t = await registerLayerToSource(trimmed, srcImg, W, H);
+            // NB3 是重新生成每一層，沒有編號框時常把物件畫大／畫偏 → 跟原圖比對後重新對位。
+            // 有編號框的層不對位：實測輸出本來就與原圖逐像素吻合，而層裡「補畫被遮住的部分」
+            // 在原圖對應處是別的物件、一定對不上，比對反而會把層縮小或移走（下半身被縮到 0.625 倍）。
+            const hasBox = !!opts.boxes?.[b.start + i];
+            const t = hasBox ? trimmed : await registerLayerToSource(trimmed, srcImg, W, H);
             const bbox = { x: t.x / W, y: t.y / H, w: t.w / W, h: t.h / H };
             results.push({
                 base64: t.src,

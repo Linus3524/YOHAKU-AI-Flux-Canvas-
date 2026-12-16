@@ -19,16 +19,18 @@ type ElementSetter = (
 ) => void;
 
 /**
- * 交給 Nano Banana 3 拆層的每層描述：名稱＋成員＋所在範圍（規劃 bbox 為 0–1 比例）。
+ * 交給 Nano Banana 3 拆層的每層描述：名稱＋成員（＋沒有編號框時才附文字位置）。
  * 只給名稱的話 NB3 不知道每層該包含什麼，容易多回一張「整組合併」的層。
+ * 位置改由第二張輸入圖上的編號框表達（nb3SplitToLayerResults 的 boxes）；
+ * 補邊後文字百分比會跟模型看到的畫面對不上，所以有框時就不再寫位置。
  */
-const nb3LayerLabel = (item: MagicLayerPlanItem): string => {
+const nb3LayerLabel = (item: MagicLayerPlanItem, withBox = true): string => {
   const name = item.labelEn || item.label;
   // 成員要完整列出（含與層名同名的那個），否則「人物（只包含：咖啡杯）」會讓模型只拆杯子
   const members = (item.members?.map(m => m.labelEn || m.label) ?? item.memberLabels ?? []).filter(Boolean);
   const pct = (v: number) => Math.round(v * 100);
   const b = item.bbox;
-  const region = b ? `, located around x ${pct(b.x)}–${pct(b.x + b.w)}%, y ${pct(b.y)}–${pct(b.y + b.h)}%` : '';
+  const region = b && !withBox ? `, located around x ${pct(b.x)}–${pct(b.x + b.w)}%, y ${pct(b.y)}–${pct(b.y + b.h)}%` : '';
   return `"${name}"${members.length > 1 ? ` (contains only: ${members.join(', ')})` : ''}${region}`;
 };
 
@@ -73,9 +75,10 @@ async function redoLayerWithNb3(
   const engine = { apiKey, model: GEMINI_IMAGE_MODEL.nb3 };
   if (isBackground) {
     const labels = items.length >= NB3_MIN_FOREGROUND && items.length <= NB3_MAX_FOREGROUND
-      ? items.map(nb3LayerLabel)
+      ? items.map(item => nb3LayerLabel(item))
       : ['"the main foreground subjects"', '"all other foreground elements and text"'];
-    const res = await nb3SplitToLayerResults(src, engine, { labels, includeBackground: true });
+    const boxes = labels.length === items.length ? items.map(item => item.bbox) : undefined;
+    const res = await nb3SplitToLayerResults(src, engine, { labels, includeBackground: true, boxes });
     const bg = res.find(l => l.isBackground);
     if (!bg) throw new Error('Nano Banana 3 未回傳背景');
     return bg;
@@ -84,6 +87,7 @@ async function redoLayerWithNb3(
   const res = await nb3SplitToLayerResults(src, engine, {
     labels: [nb3LayerLabel(target), '"every other foreground element in the image (people, objects, text, decorations) except the first layer"'],
     includeBackground: false,
+    boxes: [target.bbox, undefined],
   });
   const hit = res.find(l => l.planIndex === 0);
   if (!hit) throw new Error(`Nano Banana 3 未拆出「${target.label}」`);
@@ -282,7 +286,8 @@ export const useAppAiActions = ({
               const nb3 = await nb3SplitToLayerResults(el.src, { apiKey: effectiveApiKey, model: GEMINI_IMAGE_MODEL.nb3 }, {
                   // 只給名稱的話 NB3 不知道每層該包含什麼，容易多回一張「整組合併」的層 →
                   // 一併告知成員與所在範圍（規劃的 bbox 是 0–1 比例）
-                  labels: plan.layers.map(nb3LayerLabel),
+                  labels: plan.layers.map(item => nb3LayerLabel(item)),
+                  boxes: plan.layers.map(item => item.bbox),
                   includeBackground: options.includeBackground,
                   extraHint: options.customInstruction?.trim() || undefined,
               });
