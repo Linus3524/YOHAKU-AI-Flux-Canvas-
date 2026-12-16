@@ -21,8 +21,8 @@ try {
     const cfg = { ...TYPOGRAPHY_DEFAULT_CONFIG, text: '山海日常', background: 'white' };
     const jobs = (patch, model = 'nano-banana-3') => compileProposalJobs({ ...cfg, ...patch }, model, true);
 
-    assert.equal(TYPOGRAPHY_STYLES.length, 26);
-    assert.equal(new Set(TYPOGRAPHY_STYLES.map(s => s.id)).size, 26);
+    assert.equal(TYPOGRAPHY_STYLES.length, 17);
+    assert.equal(new Set(TYPOGRAPHY_STYLES.map(s => s.id)).size, 17);
     for (const s of TYPOGRAPHY_STYLES) {
         assert.ok(s.sampleText && existsSync('public' + genericThumbUrl(s.id)), s.id);
         for (const [model, lang, lock, freedom] of [
@@ -53,7 +53,7 @@ try {
         assert.match(text, /糸部|silk radical/);
         assert.doesNotMatch(lock('泡泡星球', 'zh-Hant'), /each character appears exactly once|每個字只出現一次/i);
     }
-    const styleIds = ['rounded-pop', 'minimal-sans', 'pixel-grid', 'brush-run'];
+    const styleIds = ['rounded-pop', 'mincho-dot', 'pixel-grid', 'brush-run'];
     assert.match(jobs({ styleIds })[0].prompt, /2 tightly stacked lines/);
     assert.match(jobs({ styleIds, layout: 'vertical' })[0].prompt, /vertically/);
     assert.match(jobs({ styleIds, text: '山\n海日常' })[0].prompt, /line 1 = 「山」/);
@@ -61,7 +61,7 @@ try {
     for (const model of ['nano-banana-3', 'seedream-v5.5', 'qwen-image-3-pro']) {
         const batch = jobs(manual, model);
         assert.equal(batch[0].styleRefUrl, genericThumbUrl('rounded-pop', 'B'));
-        assert.equal(batch[1].styleRefUrl, genericThumbUrl('minimal-sans', 'A'));
+        assert.equal(batch[1].styleRefUrl, genericThumbUrl('mincho-dot', 'A'));
         assert.ok(batch.every(j => j.ref === 'style'));
         assert.ok(jobs({ ...manual, refImage: 'upload' }, model).every(j => j.ref === 'user' && !j.styleRefUrl));
         assert.equal(jobs({ ...manual, styleIds: [...styleIds].reverse() }, model)[3].styleRefUrl, batch[0].styleRefUrl);

@@ -33,6 +33,8 @@ export const GeneratedResultsModal = ({
 }) => {
   const [picked, setPicked] = useState(0);
   const [infoIdx, setInfoIdx] = useState<number | null>(null);
+  // 標準字結果：按鈕放在每張圖下方，不用會遮住圖的懸停層
+  const compactCards = !!typography;
   const [copied, setCopied] = useState(false);
   useEffect(() => { setPicked(0); setInfoIdx(null); }, [generatedImages]);
   const info = infoIdx != null ? generatedImagesMetadata?.[infoIdx] : undefined;
@@ -80,7 +82,7 @@ export const GeneratedResultsModal = ({
             <h2 className="text-xl font-semibold text-[#1D1D1F] tracking-tight">生成結果</h2>
             <span className="text-[10px] font-normal text-[#86868B] border border-black/10 px-1.5 py-px rounded">{generatedImages.length} 張</span>
           </div>
-          <p className="text-[11px] text-[#86868B] mt-0.5">{typography && generatedImages.length > 1 ? '點一張選取，滑過可加入畫布或下載' : '選擇要加入畫布或下載的圖片'}</p>
+          <p className="text-[11px] text-[#86868B] mt-0.5">{typography && generatedImages.length > 1 ? '點一張選取，每張下方可加入畫布或下載' : typography ? '圖片下方可加入畫布或下載' : '選擇要加入畫布或下載的圖片'}</p>
         </div>
       </div>
 
@@ -127,8 +129,19 @@ export const GeneratedResultsModal = ({
                 {resultLabel(index, generatedImages.length)}
               </span>
             )}
+            {compactCards && (
+              <div className="flex items-center gap-1 p-1.5 bg-white border-t border-black/5 [&>button:not(:first-child)]:shrink-0" onClick={e => e.stopPropagation()}>
+                <button onClick={() => onAddToCanvas(imgSrc)} title="加入畫布" aria-label="加入畫布" className="flex-1 min-w-0 h-8 px-1 rounded-lg text-[12px] font-medium whitespace-nowrap inline-flex items-center justify-center gap-0.5 text-white bg-[#1D1D1F] hover:bg-black active:scale-[0.98] transition-all"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>畫布</button>
+                <button onClick={() => onDownload(imgSrc, generatedImagesMetadata?.[index])} title="下載" aria-label="下載" className="w-8 h-8 rounded-lg flex items-center justify-center text-[#1D1D1F] bg-[#F2F2F4] hover:bg-[#E5E5EA]">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                </button>
+                <button onClick={() => { setInfoIdx(infoIdx === index ? null : index); setCopied(false); }} title="提示詞與 Seed" aria-label="提示詞與 Seed" className={`w-8 h-8 rounded-lg flex items-center justify-center ${infoIdx === index ? 'bg-[#AF52DE] text-white' : 'text-[#1D1D1F] bg-[#F2F2F4] hover:bg-[#E5E5EA]'}`}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+                </button>
+              </div>
+            )}
             {/* 懸停漸層遮罩 */}
-            <div
+            {!compactCards && <div
               className="card-action-overlay absolute inset-0 flex flex-col justify-end p-4"
               style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0.15) 55%, transparent 100%)', transition: 'opacity 0.3s ease' }}
             >
@@ -155,7 +168,7 @@ export const GeneratedResultsModal = ({
                   {infoIdx === index ? '收起提示詞' : '查看提示詞與 Seed'}
                 </button>
               </div>
-            </div>
+            </div>}
           </div>
           );
         })}

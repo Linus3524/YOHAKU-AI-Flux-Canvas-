@@ -18,6 +18,12 @@ export const TYPOGRAPHY_CATEGORIES: Array<{ id: TypographyCategory; label: strin
     { id: 'promo', label: '電商促銷' },
 ];
 
+/**
+ * 立體／材質特效類不放在風格頁：風格只管字形，特效改到進階「外觀」選。
+ * 資料保留，舊便利貼或已選的照常能生成。
+ */
+export const HIDDEN_STYLE_CATEGORIES: ReadonlySet<TypographyCategory> = new Set(['material3d']);
+
 /** 通用風格的範例圖（scripts 生成後放在 public/typography/thumbs/generic/） */
 export type SampleVersion = 'A' | 'B';
 export const genericThumbUrl = (id: string, version: SampleVersion = 'A') =>
@@ -58,33 +64,6 @@ const CJK: TypographyLang[] = ['zh-Hant', 'ja'];
 
 export const TYPOGRAPHY_STYLES: (TypographyStyle & { sampleText: string })[] = [
     // ── 品牌極簡 ──
-    {
-        id: 'minimal-sans', name: '極簡無襯線', desc: '橫畫隔空相接，開口沿同一條軸線對齊',
-        sampleText: '白晝',
-        category: 'brand', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        construction: {
-            zh: '用等寬細線畫出舒展的無襯線字標。橫畫平直，豎畫修長，點壓成短橫，撇捺各取一條斜線，鉤縮成短折。保留封閉部件的完整外框與內橫，密集部件稍往上收。讓兩字相鄰的橫畫隔空呼應，只在伸出字框的末端留一個筆寬的斷口。',
-            en: 'Open the upper right corner of enclosures. Suspend short bars between long fine stems. Flatten dots into dashes, straighten diagonals and reduce hooks to elbows. Lift dense crossbars to expose a tall lower counter. Extend neighbouring middle bars towards each other, stopping one stroke width apart on a common axis.',
-        },
-    },
-    {
-        id: 'cut-corner', name: '切角粗黑', desc: '斜切粗筆，兩字凹凸咬合成燕尾榫',
-        sampleText: '鋒面',
-        category: 'brand', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        construction: {
-            zh: '橫畫削去右上角，粗豎削去左下角，轉折內外都切成四十五度。點改成菱塊，撇捺改成寬斜板，鉤反折成三角。把密集部件壓成一組平行槽，前字橫端凸出的楔形嵌入後字豎側的凹口，接縫等寬。',
-            en: 'Chamfer the upper right of bars and lower left of heavy stems at 45 degrees, inside and outside every corner. Build dots as diamonds, diagonals as slabs and hooks as folded triangles. Compress dense components into parallel slots. Dovetail a projecting crossbar into a matching notch in the next stem with an even hairline gap.',
-        },
-    },
-    {
-        id: 'block-unit', name: '方塊字塊', desc: '相鄰字共用豎牆，字內留白連成窄巷',
-        sampleText: '合而為一',
-        category: 'brand', tier: 'experimental', langs: CJK, flat: true, plate: 'white',
-        construction: {
-            zh: '把整組字當成一整塊去雕。橫畫分層鋪滿、相鄰兩字只留一道共用豎牆。點做方榫，撇捺折成直角階差，鉤向內折回。把口框縮成窄窗，內部挖出等寬的連續空隙，外緣由筆畫本身拼齊。',
-            en: 'Carve one dense rectangular mass. Stack full horizontal slabs and give adjacent characters a single shared vertical wall. Square dots become pegs, diagonals become right-angle offsets, hooks fold inward. Compress box components into slit windows. Cut equal-width channels through the mass and align outer strokes to form its perimeter.',
-        },
-    },
     // ── 幾何重構 ──
     {
         id: 'geo-monoline', name: '幾何單線', desc: '直線與半圓相切，字間共用一段圓弧',
@@ -102,24 +81,6 @@ export const TYPOGRAPHY_STYLES: (TypographyStyle & { sampleText: string })[] = [
         construction: {
             zh: '從文案提取一個意象，用它的輪廓取代一個點和一組短筆。橫畫循輪廓起伏，豎畫穿入輪廓，撇捺兩側展開，鉤順弧回折。簡化重複部首，讓同一段曲線跨入下一字，輪廓內留出原筆畫的空隙，字外不另加圖。',
             en: 'Choose a single shape from the subject. Replace one dot and one compact component with its silhouette. Curve bars along its edge, run a stem into it, fan the diagonals and curl hooks back around it. Simplify repeated radicals. Let this contour flow into the next glyph and retain the original gaps inside it. Keep all imagery inside the lettering.',
-        },
-    },
-    {
-        id: 'negative-cut', name: '斷筆負空間', desc: '用貫穿字縫的斜切口刻出另一道筆畫',
-        sampleText: '光隙',
-        category: 'geometric', tier: 'stable', langs: ALL, flat: true, plate: 'white', usesMotif: true,
-        construction: {
-            zh: '將橫豎拓寬為厚板，轉折連成實塊，點化為斜楔，撇捺只保留外側輪廓，鉤削成缺口。相鄰部件併成同一塊，在兩字之間挖出連續斜縫，讓底色本身讀成貫穿兩字的一撇，中宮留通道。',
-            en: 'Fuse broad horizontal and vertical slabs at solid corners. Wedge the dots, keep only outer contours of diagonals and cut hooks as notches. Merge neighbouring components into one mass. Carve a continuous diagonal slot across the join so the exposed background itself reads as a falling stroke shared by two characters. Open the inner counters into this slot.',
-        },
-    },
-    {
-        id: 'inline', name: '內線字', desc: '雙軌轉彎，內側細縫穿過相鄰兩字',
-        sampleText: '環線',
-        category: 'geometric', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        construction: {
-            zh: '把橫豎拆成兩條平行粗軌，轉角用同心弧，點縮成小環，撇捺在交叉處一上一下，鉤繞回另一軌。把相鄰口框合成一段迴路，中央等寬細縫從前字末筆穿到後字首筆，在交會處只斷內軌。',
-            en: 'Split bars and stems into parallel tracks around a narrow open channel. Use concentric bends, ring dots, over-under diagonals and hooks returning on the opposite track. Merge neighbouring boxes into a circuit. Run the channel from one terminal into the next initial stroke. Interrupt only the inner track at crossings.',
         },
     },
     {
@@ -196,15 +157,6 @@ export const TYPOGRAPHY_STYLES: (TypographyStyle & { sampleText: string })[] = [
             en: 'Begin with a tall upstroke. Pull bars into fine threads and register dots as brief pauses. Cross the diagonals into elongated loops, roll through corners and return each hook into the next initial. Reduce small repeated components to ripples. Enlarge first and last gestures and keep the central loops open like a fast personal signature.',
         },
     },
-    {
-        id: 'marker-hand', name: '手寫麥克筆', desc: '短橫有高低，歪斜口框露出一角',
-        sampleText: '放學見',
-        category: 'handwriting', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        construction: {
-            zh: '圓頭筆畫出高低不同的短橫，豎筆故意外八。點用筆尖頓成扁豆形，撇捺一短一長，鉤往內彈，轉折圓鈍。把口框壓成歪四邊形，右下角不封口。前字伸出的橫畫鑽入後字抬起的部首下方。',
-            en: 'Draw uneven short bars with a broad round marker. Splay stems outward and press dots into ovals. Pair short and long diagonals, spring hooks inward and soften elbows. Squash boxes into skew quadrilaterals open at the lower right. Slip one long crossbar below the lifted radical of the next character.',
-        },
-    },
     // ── 圓潤可愛 ──
     {
         id: 'rounded-pop', name: '圓體普普', desc: '上下錯位咬合，胖弧捲圈接進下一字',
@@ -258,36 +210,7 @@ export const TYPOGRAPHY_STYLES: (TypographyStyle & { sampleText: string })[] = [
         finish: { zh: '明亮霓虹玻璃管，柔光緊貼管壁。', en: 'Luminous neon glass with a soft halo close to the tube.' },
     },
     // ── 賽博機甲 ──
-    {
-        id: 'mecha-sharp', name: '機甲尖銳', desc: '懸挑長橫插入鄰字，轉角錯開露出狹縫',
-        sampleText: '鋼翼',
-        category: 'cyber', tier: 'stable', langs: ALL, flat: true, plate: 'white',
-        construction: {
-            zh: '將橫畫拉成前端尖銳的懸臂，豎畫切成兩段錯位的甲片。點化成三角，撇捺展成折翼，鉤反切成倒齒，折角削尖。將密集部件組成斜向疊片，讓前字長橫穿入後字的槽口，上下露出狹長斜縫。',
-            en: 'Cantilever a pointed bar far beyond its stem. Split stems into offset plates. Cut dots as triangles, fold diagonals into wings, reverse hooks into teeth and sharpen the bends. Stack dense components as slanted plates. Insert the overhanging bar into the next slot, leaving thin slits on both sides.',
-        },
-    },
-    {
-        id: 'circuit', name: '電路線路', desc: '折線繞過交點，筆端接成中空節點',
-        sampleText: '電流迴路',
-        category: 'cyber', tier: 'stable', langs: ALL, flat: true, plate: 'black',
-        construction: {
-            zh: '以直角橫豎布線，轉角提前一格斜折，點挖成環形接點。撇捺只走四十五度，鉤折回平行支線。密集部件改為平行走線，交會處繞開一格，從前字末端引出兩股線匯入後字同一個空心節點。',
-            en: 'Route orthogonal bars and stems with one diagonal step before each bend. Use hollow terminals as dots, 45-degree diagonals and parallel return hooks. Rebuild dense components as parallel traces. Detour around crossings by one unit. Feed two traces from one terminal into a single open node on the next glyph.',
-        },
-        finish: { zh: '亮青單色。', en: 'Bright cyan.' },
-    },
     // ── 復古 ──
-    {
-        id: 'showa-retro', name: '昭和復古', desc: '寬橫兩端上翹，捲尾兜住下一字',
-        sampleText: '喫茶時光',
-        category: 'retro', tier: 'experimental', langs: CJK, flat: true, plate: 'white',
-        construction: {
-            zh: '把字面壓扁，橫畫兩端翹起，豎畫向內弓。點做橢圓，撇捺末端展寬，鉤翻成向外的渦卷，轉角內方外圓。將上下部件壓成窄腰，讓前字捲尾兜住後字底腳，兩者之間留一彎細縫。',
-            en: 'Squat the forms like hand-painted Showa shop lettering. Upturn both ends of broad bars and bow stems inward. Use oval dots, flared diagonals, outward spiral hooks and bends square inside but round outside. Pinch stacked parts together at the waist. Cradle the next foot in a curled terminal with a slender curved gap.',
-        },
-        finish: { zh: '磚紅平塗。', en: 'Flat brick red.' },
-    },
     {
         id: 'art-deco', name: '裝飾藝術', desc: '三層階梯折角，雙豎夾出拱門',
         sampleText: '銀河舞廳',
@@ -321,4 +244,4 @@ export const TYPOGRAPHY_STYLES: (TypographyStyle & { sampleText: string })[] = [
 ];
 
 export const TYPOGRAPHY_STYLE_MAP = new Map(TYPOGRAPHY_STYLES.map(s => [s.id, s]));
-export const DEFAULT_BOARD_FILL = ['motif-swap', 'negative-cut', 'mincho-dot', 'geo-monoline', 'rounded-pop', 'inline'];
+export const DEFAULT_BOARD_FILL = ['motif-swap', 'mincho-dot', 'geo-monoline', 'rounded-pop', 'pixel-grid'];

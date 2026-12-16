@@ -1,14 +1,18 @@
 // 設計大師「標準字設計」分頁：文案 →「幫我想」（用途＋一句話）或「我自己選」（風格、造字手法、參考圖）→ 底部按鈕生成 4 款
+import { ScrollChipRow } from './ScrollChipRow';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     LANG_LABEL, countGlyphs, suggestLineBreak, type TypographyLang,
 } from '../skills/typography/glyphLock';
-import { TYPOGRAPHY_STYLES, TYPOGRAPHY_CATEGORIES, genericThumbUrl, type SampleVersion, type TypographyCategory } from '../skills/typography/styles';
+import { HIDDEN_STYLE_CATEGORIES, TYPOGRAPHY_STYLES, TYPOGRAPHY_CATEGORIES, genericThumbUrl, type SampleVersion, type TypographyCategory } from '../skills/typography/styles';
 import { DNA_CARDS, DNA_THUMBS, likedThumbUrl } from '../skills/typography/dnaCards';
 import { TECHNIQUES } from '../skills/typography/techniques';
 import { USAGE_PRESETS, suggestDetails } from '../skills/typography/proposal';
 import { Icon } from './Icon';
-import { compileClassicPrompt } from '../skills/typography/classic';
+import { compileClassicJobs } from '../skills/typography/classic';
+import { analyzeReferenceLettering } from '../skills/typography/refAnalysis';
+import { DEFAULT_FINISH, isDefaultFinish } from '../skills/typography/finish';
+import { FinishPicker } from './TypographyFinishPicker';
 import {
     compileProposalJobs, getTypographyStyle, type TypographyConfig,
 } from '../skills/typography/compiler';
@@ -19,7 +23,6 @@ import {
 
 /** 風格庫篩選：全部／已收藏／某個分類 */
 type LibFilter = 'all' | 'recommended' | 'picked' | TypographyCategory;
-const LIB_PAGE = 30;
 
 /** 風格清單裡的一張卡（推薦、基本款、範例都轉成這個形狀） */
 interface StyleItem {
@@ -91,8 +94,9 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
     const [showMore, setShowMore] = useState(false);
     const [showPrompt, setShowPrompt] = useState(false);
     // 進階（參考圖、造字手法、補充要求）：有填過就預設展開
-    const [showAdvanced, setShowAdvanced] = useState(() => !!((cfg.techniques ?? []).length || cfg.refImage || cfg.note?.trim()));
+    const [showAdvanced, setShowAdvanced] = useState(() => !!((cfg.techniques ?? []).length || cfg.refImage || cfg.finish || cfg.note?.trim()));
     const [refError, setRefError] = useState('');
+    const [refAnalyzing, setRefAnalyzing] = useState(false);
     const entry = cfg.entry ?? 'auto';
     const [suggesting, setSuggesting] = useState(false);
     const [suggestMsg, setSuggestMsg] = useState('');
@@ -107,7 +111,6 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
     const [picks, setPicks] = useState<PickMap>(() => readPicks());
     const [libFilter, setLibFilter] = useState<LibFilter>('all');
     const [libQuery, setLibQuery] = useState('');
-    const [libLimit, setLibLimit] = useState(LIB_PAGE);
     useEffect(() => {
         let alive = true;
         loadTypographyLibrary().then(l => { if (alive) { setLib(l); setLibLoaded(v => v + 1); } }).catch(() => {});
@@ -133,7 +136,8 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
             id: libraryStyleId(e), name: e.title || e.id, desc: '', group: e.group, recommended: false, favKey: e.id,
             thumb: e.thumb, flat: e.flat, experimental: false, langOk: true, search: `${e.title} ${e.text} ${e.prompt}`,
         })),
-    ], [lib, cfg.lang, cfg.sampleVersions]);
+    ].filter(it => !HIDDEN_STYLE_CATEGORIES.has(it.group)), // 立體／材質類收起，特效改由進階外觀選
+    [lib, cfg.lang, cfg.sampleVersions]);
     const match = (it: StyleItem, f: LibFilter) => f === 'all' || (f === 'recommended' ? it.recommended : f === 'picked' ? picks[it.favKey] === 'y' : it.group === f);
     const q = libQuery.trim().toLowerCase();
     const visible = useMemo(() => items.filter(it => match(it, libFilter) && (!q || it.search.toLowerCase().includes(q))),
@@ -146,13 +150,15 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
     const techniques = cfg.techniques ?? [];
     const lineSuggestion = suggestLineBreak(cfg.text, cfg.lang);
     const prompts = useMemo(() => (!showPrompt ? [] : cfg.entry === 'single'
-        ? [compileClassicPrompt(cfg, model, nativeAlpha)]
+        ? [compileClassicJobs(cfg, model, nativeAlpha)[0]?.prompt ?? '']
         : compileProposalJobs(cfg, model, nativeAlpha).map(j => j.prompt)),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [showPrompt, cfg, model, nativeAlpha, libLoaded]);
     const classic = entry === 'single';
     const board = classic && cfg.classicMode === 'board2x2';
-    const selIds = classic ? (cfg.classicStyleIds ?? []) : cfg.styleIds;
+    const rawSel = classic ? (cfg.classicStyleIds ?? []) : cfg.styleIds;
+    // 已移除的風格（例如被拿掉的款）不佔名額；風格庫載入前先不過濾，免得把庫內風格誤刪
+    const selIds = libLoaded ? rawSel.filter(id => !!getTypographyStyle(id)) : rawSel;
     const selectedNames = selIds.map(id => {
         const style = getTypographyStyle(id);
         return style?.sampleText && !classic ? `${style.name}・樣張 ${(cfg.sampleVersions?.[id] ?? 'A') === 'A' ? 1 : 2}` : style?.name;
@@ -182,8 +188,20 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
     const onRefFile = async (f?: File | null) => {
         setRefError('');
         if (!f) return;
-        try { onChange({ refImage: await shrinkImage(f) }); }
-        catch (e: any) { setRefError(e?.message || '讀不到這張圖'); }
+        let img: string;
+        try { img = await shrinkImage(f); onChange({ refImage: img, refRules: undefined }); }
+        catch (e: any) { setRefError(e?.message || '讀不到這張圖'); return; }
+        // 專心做一款：先分析參考圖的造字規則，列出來讓使用者刪掉看錯的
+        if (classic && apiKey) {
+            setRefAnalyzing(true);
+            const rules = await analyzeReferenceLettering(img, apiKey);
+            setRefAnalyzing(false);
+            onChange({ refRules: rules ?? undefined });
+        }
+    };
+    const removeRule = (i: number) => {
+        const r = cfg.refRules; if (!r) return;
+        onChange({ refRules: { zh: r.zh.filter((_, k) => k !== i), en: r.en.filter((_, k) => k !== i) } });
     };
 
     const styleCard = (it: StyleItem) => {
@@ -203,7 +221,7 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                     <span className="block px-1.5 py-1">
                         <span className="block text-[11px] font-bold text-[#1E293B] truncate">{it.name}</span>
                         <span className="block text-[9px] text-[#94A3B8] truncate">
-                            {[it.recommended && '推薦', it.experimental && '實驗中', !it.flat && '立體效果'].filter(Boolean).join('・') || '\u00a0'}
+                            {[it.experimental && '實驗中', !it.flat && '立體效果'].filter(Boolean).join('・') || '\u00a0'}
                         </span>
                     </span>
                 </button>
@@ -245,7 +263,8 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
         if (v === 'board' && !board) onChange({ entry: 'single', classicMode: 'board2x2', classicStyleIds: cfg.styleIds.slice(0, 4) });
         if (v === 'four' && board) onChange({ entry: 'manual', styleIds: (cfg.classicStyleIds ?? []).slice(0, 4) });
     };
-    const advancedCount = (classic ? 0 : techniques.length + (cfg.refImage ? 1 : 0)) + (cfg.note?.trim() ? 1 : 0);
+    const finish = cfg.finish ?? DEFAULT_FINISH;
+    const advancedCount = (classic ? 0 : techniques.length) + (cfg.refImage && !board ? 1 : 0) + (isDefaultFinish(finish) ? 0 : 1) + (cfg.note?.trim() ? 1 : 0);
 
     return (
         <div className="flex flex-col gap-4 bg-purple-50/20 p-4 rounded-2xl border border-purple-100/30">
@@ -292,7 +311,7 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                 <Seg value={modeView} options={[{ id: 'auto', label: 'AI 提方向' }, { id: 'compare', label: '挑風格比較' }, { id: 'one', label: '專心做一款' }]} onChange={setModeView} />
                 <div className="mt-1.5 text-[11px] text-[#64748B] leading-relaxed">
                     {modeView === 'auto' ? 'AI 依用途挑 4 種不同風格，一次出 4 張；挑喜歡的再精修。'
-                        : modeView === 'compare' ? '自己挑 1～4 個風格，一次看它們放在你店名上的樣子（不足 4 個 AI 會補）。'
+                        : modeView === 'compare' ? '自己挑 1～4 個風格，一次看你的文字套上各個風格的樣子（不足 4 個 AI 會補）。'
                         : '只用一個風格，在下方調張數，同一款多抽幾張挑最好的。'}
                     {entry === 'auto' && ' AI 也可能依用途調整排列。'}
                 </div>
@@ -348,31 +367,26 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                             <div className={`${label} mb-0`}>風格</div>
                             <span className="text-[11px] text-[#64748B]">{maxPick === 1 ? '選 1 個' : `已選 ${selIds.length}／4`}</span>
                         </div>
-                        <input value={libQuery} onChange={e => { setLibQuery(e.target.value); setLibLimit(LIB_PAGE); }} placeholder="搜尋：圓潤、書法、星、連筆…" className={input} />
-                        <div className="flex gap-1 overflow-x-auto -mx-1 px-1 pb-0.5 [scrollbar-width:none]">
-                            {([['all', '全部'], ['recommended', '推薦'], ['picked', '已收藏'], ...TYPOGRAPHY_CATEGORIES.map(c => [c.id, c.label])] as Array<[LibFilter, string]>).map(([f, txt]) => {
+                        <input value={libQuery} onChange={e => setLibQuery(e.target.value)} placeholder="搜尋：圓潤、書法、星、連筆…" className={input} />
+                        <ScrollChipRow className="px-0.5 pb-0.5">
+                            {([['all', '全部'], ['picked', '已收藏'], ...TYPOGRAPHY_CATEGORIES.map(c => [c.id, c.label])] as Array<[LibFilter, string]>).map(([f, txt]) => {
                                 const cnt = countIn(f);
                                 if (cnt === 0 && f !== 'picked') return null;
                                 return (
-                                    <button key={f} type="button" onClick={() => { setLibFilter(f); setLibLimit(LIB_PAGE); }}
+                                    <button key={f} type="button" onClick={() => setLibFilter(f)}
                                         className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium ${libFilter === f ? 'bg-[#AF52DE] text-white' : 'bg-[#F1F5F9] text-[#475569] hover:bg-[#EDE9FE]'}`}>
                                         {txt}<span className={libFilter === f ? 'text-white/70' : 'text-[#94A3B8]'}> {cnt}</span>
                                     </button>
                                 );
                             })}
-                        </div>
+                        </ScrollChipRow>
                         {libFilter === 'picked' && visible.length === 0 && (
                             <div className="text-[11px] text-[#64748B] bg-white rounded-lg px-2.5 py-2 border border-dashed border-[#E2E8F0]">
                                 還沒有收藏。點卡片左上角的愛心，常用的風格就會集中在這裡。
                             </div>
                         )}
                         <div className="max-h-[340px] overflow-y-auto overscroll-contain -mx-1 px-1 rounded-xl flex flex-col gap-2">
-                            <div className="grid grid-cols-3 gap-2">{visible.slice(0, libLimit).map(styleCard)}</div>
-                            {visible.length > libLimit && (
-                                <button type="button" onClick={() => setLibLimit(v => v + LIB_PAGE)} className="text-[11px] font-semibold text-[#AF52DE] hover:underline self-center">
-                                    顯示更多（還有 {visible.length - libLimit}）
-                                </button>
-                            )}
+                            <div className="grid grid-cols-3 gap-2">{visible.map(styleCard)}</div>
                         </div>
                     </div>
 
@@ -413,18 +427,18 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                     {/* 進階：預設收合 */}
                     <button type="button" onClick={() => setShowAdvanced(v => !v)} aria-expanded={showAdvanced}
                         className={`${label} flex items-center gap-1 hover:text-[#475569] mb-0 self-start`}>
-                        {showAdvanced ? '▾' : '▸'} 進階{classic ? '：補充要求' : '：參考圖、造字手法、補充要求'}
+                        {showAdvanced ? '▾' : '▸'} 進階{board ? '：外觀、補充要求' : classic ? '：參考圖、外觀、補充要求' : '：參考圖、造字手法、外觀、補充要求'}
                         {advancedCount > 0 && <span className="ml-1 px-1.5 rounded-full bg-purple-50 text-[#7E22CE] normal-case">已設 {advancedCount} 項</span>}
                     </button>
                     {showAdvanced && (<>
                     {/* 參考圖 */}
-                    {!classic && <div>
-                        <div className={label}>參考圖（選填：草稿、喜歡的字）</div>
+                    {!board && <div>
+                        <div className={label}>{classic ? '參考圖（選填：想照著做的字體設計）' : '參考圖（選填：草稿、喜歡的字）'}</div>
                         {cfg.refImage ? (
                             <div className="flex items-center gap-2.5">
                                 <img src={cfg.refImage} alt="" className="w-16 h-16 object-contain rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]" />
-                                <div className="text-[11px] text-[#64748B] flex-1">會參考這張的筆畫和氣質，但不會照抄裡面的字。<br />（參考圖不會存進便利貼，關掉面板後要重新上傳）</div>
-                                <button type="button" onClick={() => onChange({ refImage: undefined })} className="text-[11px] text-[#94A3B8] hover:text-[#475569]">移除</button>
+                                <div className="text-[11px] text-[#64748B] flex-1">{classic ? '會照這張的造字手法寫你的文字，上面選的風格不會使用。' : '會參考這張的筆畫和氣質，但不會照抄裡面的字。'}<br />（參考圖不會存進便利貼，關掉面板後要重新上傳）</div>
+                                <button type="button" onClick={() => onChange({ refImage: undefined, refRules: undefined })} className="text-[11px] text-[#94A3B8] hover:text-[#475569]">移除</button>
                             </div>
                         ) : (
                             <label className="flex items-center justify-center gap-1.5 py-3 rounded-xl border border-dashed border-[#CBD5E1] text-[12px] font-semibold text-[#64748B] hover:border-[#AF52DE] hover:text-[#AF52DE] cursor-pointer transition-all">
@@ -433,6 +447,21 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                             </label>
                         )}
                         {refError && <div className="mt-1 text-[11px] text-rose-600">{refError}</div>}
+                        {classic && cfg.refImage && (refAnalyzing ? (
+                            <div className="mt-2 text-[11px] text-[#64748B]">正在看參考圖的造字手法…</div>
+                        ) : cfg.refRules?.zh.length ? (
+                            <div className="mt-2 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-2">
+                                <div className="text-[11px] font-semibold text-[#475569] mb-1">AI 看出的造字手法（和參考圖不符的請按 ✕ 刪掉）</div>
+                                <ul className="flex flex-col gap-1">
+                                    {cfg.refRules.zh.map((r, i) => (
+                                        <li key={i} className="flex items-start gap-1.5 text-[11.5px] leading-snug text-[#334155]">
+                                            <span className="flex-1">{r}</span>
+                                            <button type="button" onClick={() => removeRule(i)} aria-label="刪掉這條" className="shrink-0 w-5 h-5 rounded text-[#94A3B8] hover:bg-[#E2E8F0] hover:text-[#475569]">✕</button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        ) : null)}
                     </div>}
 
                     {!classic && <fieldset>
@@ -458,6 +487,15 @@ export const TypographySkillSection: React.FC<Props> = ({ config: cfg, onChange,
                         )}
                         {techniques.length === 0 && <p className="mt-1.5 text-[11px] text-slate-500">不選也可以；點一下會顯示它在做什麼。</p>}
                     </fieldset>}
+
+                    <div>
+                        <div className="flex items-baseline justify-between">
+                            <div className={label}>外觀（選填：顏色、材質、立體）</div>
+                            {!isDefaultFinish(finish) && <button type="button" onClick={() => onChange({ finish: undefined })} className="text-[11px] text-[#94A3B8] hover:text-[#475569]">改回平面</button>}
+                        </div>
+                        <p className="-mt-0.5 mb-1.5 text-[11px] text-[#64748B] leading-relaxed">預設是平面單色。建議先出平面、再到結果視窗套外觀，字形會比較好；這裡選了就會直接做成這個外觀。</p>
+                        <div className="flex flex-col gap-2"><FinishPicker finish={finish} onChange={f => onChange({ finish: isDefaultFinish(f) ? undefined : f })} /></div>
+                    </div>
 
                     <div>
                         <div className={label}>補充要求（選填）</div>

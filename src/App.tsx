@@ -38,6 +38,7 @@ import { FloatingAssistant } from './components/FloatingAssistant';
 import { VALID_GEMINI_IMAGE_MODELS, DEFAULT_GEMINI_IMAGE_MODEL, GEMINI_IMAGE_MODEL } from './ai/geminiImageModels';
 import { LUMA_PLATE_ZH, LUMA_PLATE_EN, aspectForTypography, compileProposalJobs, compileRefineJobs, persistableTypography, type TypographyConfig, type TypographyJob } from './skills/typography/compiler';
 import { classicStyles, compileClassicJobs, isClassicBoard } from './skills/typography/classic';
+import { analyzeReferenceLettering } from './skills/typography/refAnalysis';
 import { applyProposal, planProposal } from './skills/typography/proposal';
 import { loadTypographyLibrary } from './skills/typography/library';
 import { atlasModelNativeAlpha } from './utils/atlasImage';
@@ -1676,11 +1677,23 @@ const App: React.FC = () => {
       },
     );
   };
+  const refRulesCache = useRef(new Map<string, { zh: string[]; en: string[] }>());
   /** 設計大師按「生成 4 款」 */
   const startTypography = async (noteId: string, cfg: TypographyConfig, model: string) => {
     if ([...cfg.styleIds, ...(cfg.classicStyleIds ?? [])].some(id => id.startsWith('lib:'))) await loadTypographyLibrary().catch(() => {});
     const nativeAlpha = model === 'nano-banana-3' || atlasModelNativeAlpha(model);
     if (cfg.entry === 'single') {
+      // 照參考圖做：先讓文字模型寫出參考圖的造字規則（同一張圖只分析一次）
+      if (cfg.refImage && !isClassicBoard(cfg)) {
+        // 面板已分析過（使用者可能刪掉了幾條）就照面板的
+        let rules = cfg.refRules ?? refRulesCache.current.get(cfg.refImage);
+        if (!rules) {
+          showToast('先分析參考圖的造字手法…');
+          rules = (await analyzeReferenceLettering(cfg.refImage, effectiveApiKey || '')) ?? undefined;
+          if (rules) refRulesCache.current.set(cfg.refImage, rules);
+        }
+        cfg = { ...cfg, refRules: rules };
+      }
       await runTypographyJobs(noteId, cfg, model, compileClassicJobs(cfg, model, nativeAlpha), undefined, isClassicBoard(cfg));
       return;
     }
@@ -1715,7 +1728,7 @@ const App: React.FC = () => {
     const styleId = cell !== undefined
       ? classicStyles(cfg)[cell]?.id ?? cfg.styleIds[0]
       : typoSession.jobs.find(j => j.prompt === generatedImagesMetadata?.[a.index]?.prompt)?.styleId ?? cfg.styleIds[0];
-    const jobs = compileRefineJobs(cfg, model, nativeAlpha, a.kind, styleId, a.kind === 'tweak' ? a.changes : [], cell);
+    const jobs = compileRefineJobs(cfg, model, nativeAlpha, a.kind, styleId, a.kind === 'tweak' ? a.changes : [], cell, a.kind === 'finish' ? a.finish : undefined);
     await runTypographyJobs(noteId, cfg, model, jobs, pick);
   };
   // 結果視窗裡的圖都是這次標準字生成的才顯示延伸列

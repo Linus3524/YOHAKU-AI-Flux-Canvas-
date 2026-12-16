@@ -4,6 +4,7 @@ import { newGenAI } from '../../ai/geminiClient';
 import { getActiveGeminiTextModel } from '../../ai/geminiTextModels';
 import { ALL_TYPOGRAPHY_STYLES, getTypographyStyle, type TypographyConfig, type TypographyLayout } from './compiler';
 import { TECHNIQUES, techniqueById } from './techniques';
+import { HIDDEN_STYLE_CATEGORIES } from './styles';
 import type { TypographyLang } from './glyphLock';
 
 export type TypographyUsage = 'food' | 'beauty' | 'tech' | 'promo' | 'culture' | 'kids' | 'social' | 'brand';
@@ -20,22 +21,22 @@ interface UsagePreset {
 export const USAGE_PRESETS: UsagePreset[] = [
     {
         id: 'food', label: '餐飲',
-        pool: ['dna-sharp-curve-symbol', 'motif-swap', 'rounded-pop', 'dna-brush-rustic', 'marker-hand', 'showa-retro', 'dna-soft-sharp-tilt'],
+        pool: ['dna-sharp-curve-symbol', 'motif-swap', 'rounded-pop', 'dna-brush-rustic', 'dna-soft-sharp-tilt'],
         palettes: [['#2B1A12', '#D9822B'], ['#1F4D3A', '#FF7A1A'], ['#7A1F1F', '#F2C14E']],
     },
     {
         id: 'beauty', label: '美妝保養',
-        pool: ['dna-hairline-tall', 'dna-script-signature', 'hairline-song', 'minimal-sans', 'dna-soft-sharp-tilt', 'mincho-dot'],
+        pool: ['dna-hairline-tall', 'dna-script-signature', 'hairline-song', 'dna-soft-sharp-tilt', 'mincho-dot'],
         palettes: [['#3A2E2A', '#E46A8A'], ['#1A1A1A', '#C8A27A'], ['#5B4B8A', '#F2B8C6']],
     },
     {
         id: 'tech', label: '科技',
-        pool: ['geo-monoline', 'mecha-sharp', 'cut-corner', 'negative-cut', 'circuit', 'dna-sharp-curve-symbol', 'pixel-grid'],
+        pool: ['geo-monoline', 'dna-sharp-curve-symbol', 'pixel-grid'],
         palettes: [['#0F172A', '#22D3EE'], ['#1E1B4B', '#A3E635'], ['#111111', '#3D7BFF']],
     },
     {
         id: 'promo', label: '活動促銷',
-        pool: ['promo-italic', 'sticker-outline', 'dna-street-bounce', 'bubble-cartoon', 'inflated-3d', 'rounded-pop'],
+        pool: ['promo-italic', 'sticker-outline', 'dna-street-bounce', 'bubble-cartoon', 'rounded-pop'],
         palettes: [['#E11D48', '#FACC15'], ['#1D4ED8', '#FF8A00'], ['#111111', '#FF3DA5']],
     },
     {
@@ -45,17 +46,17 @@ export const USAGE_PRESETS: UsagePreset[] = [
     },
     {
         id: 'kids', label: '親子可愛',
-        pool: ['bubble-cartoon', 'rounded-pop', 'marker-hand', 'motif-swap', 'sticker-outline'],
+        pool: ['bubble-cartoon', 'rounded-pop', 'motif-swap', 'sticker-outline'],
         palettes: [['#2E2A6B', '#FF6FA5'], ['#0E7490', '#FDBA74'], ['#6D28D9', '#FDE047']],
     },
     {
         id: 'social', label: '社群頻道',
-        pool: ['dna-street-bounce', 'brush-modern', 'sticker-outline', 'neon-glow', 'dna-sharp-curve-symbol', 'promo-italic'],
+        pool: ['dna-street-bounce', 'brush-modern', 'sticker-outline', 'dna-sharp-curve-symbol', 'promo-italic'],
         palettes: [['#FFFFFF', '#C6FF3D'], ['#111111', '#FF4D2E'], ['#1E1B4B', '#3DE3FF']],
     },
     {
         id: 'brand', label: '品牌 Logo',
-        pool: ['dna-shared-ligature', 'minimal-sans', 'geo-monoline', 'dna-soft-sharp-tilt', 'negative-cut', 'cut-corner', 'dna-script-signature'],
+        pool: ['dna-shared-ligature', 'geo-monoline', 'dna-soft-sharp-tilt', 'dna-script-signature'],
         palettes: [['#1A1A1A', '#E4572E'], ['#0F2A44', '#C8963E'], ['#2B2B2B', '#2BB673']],
     },
 ];
@@ -81,7 +82,7 @@ function fillStyles(usage: UsagePreset, lang: TypographyLang, avoid: string[] = 
     const out: string[] = [];
     const push = (id: string) => { if (out.length < 4 && !out.includes(id) && usable(id, lang)) out.push(id); };
     usage.pool.filter(id => !avoid.includes(id)).forEach(push);
-    ALL_TYPOGRAPHY_STYLES.map(s => s.id).filter(id => !avoid.includes(id)).forEach(push);
+    ALL_TYPOGRAPHY_STYLES.filter(s => !HIDDEN_STYLE_CATEGORIES.has(s.category)).map(s => s.id).filter(id => !avoid.includes(id)).forEach(push);
     return out;
 }
 
@@ -165,7 +166,7 @@ export async function planProposal(cfg: TypographyConfig, apiKey: string, avoid:
     if (!apiKey) return fallbackPlan(cfg, avoid);
 
     const catalog = ALL_TYPOGRAPHY_STYLES
-        .filter(s => s.langs.includes(cfg.lang) && !avoid.includes(s.id))
+        .filter(s => s.langs.includes(cfg.lang) && !avoid.includes(s.id) && !HIDDEN_STYLE_CATEGORIES.has(s.category))
         .map(s => `${s.id}｜${s.name}｜${s.desc}${usage.pool.includes(s.id) ? '｜★適合此用途' : ''}`)
         .join('\n');
 

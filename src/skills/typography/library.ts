@@ -1,4 +1,4 @@
-// 標準字設計：風格庫（即夢讚過 73 筆＋素材集市 218 筆）
+// 標準字設計：風格庫（即夢讚過 73 筆＋素材集市 218 筆＋即夢模板平面骨架 26 筆）
 //
 // 資料由 scripts/typography/build-library.py 產生成 library.json，前端延遲載入（不進主程式包）。
 // 每筆都可以直接當風格卡：原始提示詞當作風格參考，文案鎖、背景、反電腦字體規則照常由編譯器加上。
@@ -8,8 +8,8 @@ import { TYPOGRAPHY_CATEGORIES, type TypographyCategory, type TypographyStyle } 
 import { registerTypographyStyles } from './compiler';
 
 export interface LibraryEntry {
-    id: string;               // L12（讚過）／S218（素材集市）
-    src: 'liked' | 'sucai';
+    id: string;               // L12（讚過）／S218（素材集市）／J7（即夢模板去材質後的平面骨架）
+    src: 'liked' | 'sucai' | 'jimeng';
     title: string;
     text: string;
     category: string;
@@ -55,9 +55,32 @@ function libraryGroup(category: string, prompt: string, title: string): Typograp
 }
 const GROUP_LABEL = new Map(TYPOGRAPHY_CATEGORIES.map(c => [c.id, c.label]));
 
-// 原始資料有部分卡片缺少作品標題，改以造型命名。
+// 原始資料有部分卡片缺少作品標題，改以造型命名；原圖印有來源名稱，改用自己重畫的縮圖（thumbs/redraw/）。
 const PLACEHOLDER_TITLES: Record<string, string> = {
     S133: '立體燙金', S152: '流彩機甲', S153: '裝甲切割', S195: '派對彎折',
+};
+
+// 分類修正（逐張看縮圖判斷）：原始分類放在 3D／光影特效、但字形本身是平面的，改到字形所屬的分類。
+// flat: true＝完全平面；未標的保留原本的漸層、光暈等外觀描述。
+const REGROUP: Record<string, { group: TypographyCategory; flat?: true }> = {
+    L1: { group: 'handwriting', flat: true },   // 是自由與海風
+    L6: { group: 'geometric', flat: true },     // 消失（風吹拉伸）
+    S118: { group: 'cute', flat: true },        // 半畝花田
+    S187: { group: 'calligraphy', flat: true }, // 趕集
+    L8: { group: 'geometric' },                 // 光影構築
+    L51: { group: 'serif' },                    // 星空學院
+    S186: { group: 'calligraphy' },             // 疾風
+    S165: { group: 'calligraphy' },             // 萬物競自由
+    S91: { group: 'handwriting' },              // 可替換字體
+    S212: { group: 'handwriting' },             // 女神來了
+    S41: { group: 'retro' },                    // 港式甜點（霓虹管）
+    // 反過來：原始分類不在 3D，但其實是立體／材質字，歸到 3D（面板會整類收起，改由進階外觀選特效）
+    L29: { group: 'material3d' },               // 雙12·狂歡盛典
+    L31: { group: 'material3d' },               // 心動感恩節
+    S16: { group: 'material3d' },               // 618提前購
+    S106: { group: 'material3d' },              // 東南西北（燙金立體）
+    S179: { group: 'material3d' },              // 素材集市（石木立體）
+    S53: { group: 'material3d' },               // 混沌（液態亮面）
 };
 
 let cache: Promise<LibraryEntry[]> | null = null;
@@ -65,13 +88,16 @@ let cache: Promise<LibraryEntry[]> | null = null;
 /** 載入風格庫，並把每筆註冊成編譯器可用的風格卡（id = lib:L12） */
 export function loadTypographyLibrary(): Promise<LibraryEntry[]> {
     if (!cache) {
-        cache = import('./library.json').then(m => {
-            const raw = (m.default ?? m) as Omit<LibraryEntry, 'group'>[];
+        // library.json 由 build-library.py 產生；即夢平面骨架另存一檔，重建時不會被覆蓋
+        cache = Promise.all([import('./library.json'), import('./library-jimeng.json')]).then(([m, j]) => {
+            const raw = [...((m.default ?? m) as unknown[]), ...((j.default ?? j) as unknown[])] as Array<Omit<LibraryEntry, 'group'> & { group?: TypographyCategory }>;
             const list: LibraryEntry[] = raw.map(e => {
-                const group = libraryGroup(e.category, e.prompt, e.title);
-                // 這幾張圖本身也印有來源名稱，不展示或送作參考。
+                const fix = REGROUP[e.id];
+                if (fix?.flat) e = { ...e, flat: true };
+                const group = fix?.group ?? e.group ?? libraryGroup(e.category, e.prompt, e.title);
+                // 這幾張原圖印有來源名稱，不展示也不送作參考，改用重畫的縮圖。
                 const title = PLACEHOLDER_TITLES[e.id];
-                if (title) return { ...e, title, text: '', thumb: '', group };
+                if (title) return { ...e, title, text: '', thumb: `/typography/thumbs/redraw/${e.id}.webp`, group };
                 return { ...e, title: e.title || '灑脫手寫', group };
             });
             registerTypographyStyles(list.map(libraryEntryToStyle));

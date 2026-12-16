@@ -3,7 +3,7 @@
 import { glyphLockEn, glyphLockZh, glyphList, splitLines, LANG_LABEL } from './glyphLock';
 import type { TypographyStyle } from './styles';
 import {
-    LUMA_PLATE_EN, LUMA_PLATE_ZH, SOLID_PLATE, getTypographyStyle, modelFamily, pickLumaPlate, resolveStyles, usesChinesePrompt,
+    LUMA_PLATE_EN, LUMA_PLATE_ZH, SOLID_PLATE, chosenFinishLine, compileRefCopyPrompt, getTypographyStyle, modelFamily, pickLumaPlate, resolveStyles, usesChinesePrompt,
     type TypographyConfig, type TypographyJob,
 } from './compiler';
 import { CLASSIC_STYLES, type ClassicStyleData } from './classicData';
@@ -56,7 +56,7 @@ function styleBlockZh({ data: s }: ClassicStyle, cfg: TypographyConfig): string 
     const parts = [s.seedZh || `字體骨架：${s.skeleton.zh}。筆畫改造：${s.strokeMods.zh}。`];
     if (s.seedZh && s.strokeMods.zh) parts.push(`筆畫改造重點：${s.strokeMods.zh}。`);
     if (cfg.motifs.trim()) parts.push(`意象符號使用「${cfg.motifs.trim()}」，以極簡扁平幾何形自然長進筆畫，替換後每個字仍清楚可讀。`);
-    parts.push(s.effects ? `材質光影：${s.effects.zh}。` : '純平面扁平化向量風格，平塗色塊，無漸層、無陰影、無立體效果，邊緣平滑銳利。');
+    parts.push(chosenFinishLine(cfg, true) || (s.effects ? `材質光影：${s.effects.zh}。` : '純平面扁平化向量風格，平塗色塊，無漸層、無陰影、無立體效果，邊緣平滑銳利。'));
     return parts.join('');
 }
 
@@ -64,7 +64,7 @@ function styleBlockEn({ data: s }: ClassicStyle, cfg: TypographyConfig): string 
     const parts = [`Skeleton: ${s.skeleton.en}.`];
     if (s.strokeMods.en) parts.push(`Stroke surgery: ${s.strokeMods.en}.`);
     if (cfg.motifs.trim()) parts.push(`Motifs to weave into strokes: ${cfg.motifs.trim()} — as minimal flat geometric shapes; every character must stay readable.`);
-    parts.push(s.effects ? `Material & light: ${s.effects.en}.` : 'Pure flat vector look: solid fills, no gradients, no shadows, no 3D, crisp smooth edges.');
+    parts.push(chosenFinishLine(cfg, false) || (s.effects ? `Material & light: ${s.effects.en}.` : 'Pure flat vector look: solid fills, no gradients, no shadows, no 3D, crisp smooth edges.'));
     return parts.join(' ');
 }
 
@@ -132,6 +132,11 @@ export function compileClassicPrompt(cfg: TypographyConfig, model: string, nativ
 
 /** 「指定一款」：同一個提示詞生成 N 張（預設 1 張） */
 export function compileClassicJobs(cfg: TypographyConfig, model: string, nativeAlpha: boolean): TypographyJob[] {
+    // 有參考圖（單張模式）→ 照參考圖做，參考圖就是風格
+    if (cfg.refImage && !isClassicBoard(cfg)) {
+        const refPrompt = compileRefCopyPrompt(cfg, model, nativeAlpha);
+        return Array.from({ length: cfg.classicCount ?? 1 }, () => ({ prompt: refPrompt, ref: 'user' as const, styleId: '' }));
+    }
     const prompt = compileClassicPrompt(cfg, model, nativeAlpha);
     const styleId = classicStyles(cfg)[0]?.id ?? '';
     return Array.from({ length: cfg.classicCount ?? 1 }, () => ({ prompt, styleId }));

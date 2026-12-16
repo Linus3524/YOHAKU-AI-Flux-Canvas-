@@ -2,6 +2,7 @@
 import { glyphLockEn, glyphLockZh, glyphList, splitLines, LANG_LABEL, type TypographyLang } from './glyphLock';
 import { TYPOGRAPHY_STYLES, genericThumbUrl, type SampleVersion, DEFAULT_BOARD_FILL, type TypographyBackground, type TypographyModelFamily, type TypographyStyle } from './styles';
 import { techniqueRules } from './techniques';
+import { finishTaskEn, finishTaskZh, isDefaultFinish, type TypographyFinish } from './finish';
 import { DNA_CARDS, DNA_THUMBS, likedThumbUrl } from './dnaCards';
 
 export type TypographyMode = 'single' | 'board2x2';
@@ -44,6 +45,10 @@ export interface TypographyConfig {
     proposalTechniques?: string[][];
     /** 使用者上傳的參考圖（只放記憶體，不存進便利貼） */
     refImage?: string;
+    /** 參考圖分析出的造字規則（照參考圖做時用；只放記憶體） */
+    refRules?: { zh: string[]; en: string[] };
+    /** 生成前就指定的外觀（顏色、材質、立體）；預設平面單色，不影響原本風格的外觀 */
+    finish?: TypographyFinish;
 }
 
 export const TYPOGRAPHY_DEFAULT_CONFIG: TypographyConfig = {
@@ -69,8 +74,18 @@ export const TYPOGRAPHY_DEFAULT_CONFIG: TypographyConfig = {
 };
 
 /** 存進便利貼前拿掉暫存欄位（參考圖太大） */
+/** 進階「外觀」有選時，取代風格原本的外觀描述；沒選回傳空字串 */
+export function chosenFinishLine(cfg: TypographyConfig, zh: boolean): string {
+    const f = cfg.finish;
+    if (!f || isDefaultFinish(f)) return '';
+    const deep = f.depth !== 'flat';
+    return zh
+        ? `外觀：${finishTaskZh(cfg, f)}${deep ? '（立體厚度屬於字本身，不要在背景投下陰影。）' : ''}`
+        : `Finish: ${finishTaskEn(cfg, f)}${deep ? ' (The depth belongs to the letters; cast no shadow onto the background.)' : ''}`;
+}
+
 export function persistableTypography(cfg: TypographyConfig): TypographyConfig {
-    const { refImage: _drop, proposalTechniques: _directions, ...rest } = cfg;
+    const { refImage: _drop, refRules: _rules, proposalTechniques: _directions, ...rest } = cfg;
     return rest;
 }
 
@@ -241,7 +256,8 @@ function compile(cfg: TypographyConfig, styles: TypographyStyle[], nativeAlpha: 
         layout,
         zh ? glyphLockZh(text, cfg.lang) + lineSpecZh(cfg, board ? undefined : styles[0].id) : `TEXT LOCK: ${glyphLockEn(text, cfg.lang)} ${lineSpecEn(cfg, board ? undefined : styles[0].id)}`,
         zh ? subtitleZh(cfg) : subtitleEn(cfg),
-        ...styles.map((s, i) => {
+        chosenFinishLine(cfg, zh),
+        ...(chosenFinishLine(cfg, zh) ? [] : styles).map((s, i) => {
             const flat = s.flat ? (zh ? '平塗，無漸層、陰影或立體效果。' : 'Flat fills, no gradients, shadows or depth.') : '';
             const finish = [s.finish?.[lang], flat].filter(Boolean).join(' ');
             return finish && prefix(i) + (zh ? '外觀：' : 'Finish: ') + finish;
@@ -304,7 +320,38 @@ export function compileProposalJobs(cfg: TypographyConfig, model: string, native
     });
 }
 
-export type RefineKind = 'hd' | 'variants' | 'tweak';
+/** 「照參考圖」：參考圖是唯一的風格來源，把它的造字手法套到新文字上（不套風格規則） */
+export function compileRefCopyPrompt(cfg: TypographyConfig, model: string, nativeAlpha: boolean): string {
+    const zh = usesChinesePrompt(modelFamily(model));
+    const plate = pickLumaPlate(cfg, []);
+    const hasColor = !!(cfg.mainColor.trim() || cfg.accentColor.trim());
+    if (zh) return [
+        '附上的參考圖是使用者提供的字體設計參考。用「同一套字體設計」寫出新的文字：照搬它的造字邏輯——筆畫的形狀與粗細、起收筆與轉角、筆畫怎麼被簡化、合併、彎折或替換、字的比例與字距、特殊手法（例如漩渦、圈繞、像素階梯、挖空、連筆），以及邊緣質感。新字要看起來像出自參考圖同一套原創字型。',
+        cfg.refRules?.zh.length ? '參考圖的造字規則（套到每個字上，不是只做一兩個字；如果某條和參考圖本身不符，以參考圖為準）：\n' + cfg.refRules.zh.map(r => '- ' + r).join('\n') : '',
+        '不要照抄參考圖裡的文字、版面或裝飾，也不要加入參考圖沒有的元素。',
+        `文字內容必須是：${glyphLockZh(cfg.text.replace(/\n+/g, ' '), cfg.lang)}${lineSpecZh(cfg)}`,
+        subtitleZh(cfg),
+        hasColor ? colorZh(cfg) : '配色沿用參考圖。',
+        chosenFinishLine(cfg, true),
+        cfg.note?.trim() ? `補充要求：${cfg.note.trim()}` : '',
+        backgroundZh(cfg, nativeAlpha, plate),
+        NEGATIVE_ZH,
+    ].filter(Boolean).join('\n');
+    return [
+        'The attached image is a lettering reference from the user. Write NEW text in the SAME custom typeface: copy its construction logic — stroke shapes and weights, terminals and corners, how strokes are simplified, merged, bent or substituted, character proportions and spacing, any signature tricks (spirals, loops, pixel steps, cut-outs, joined strokes), and the edge texture. The new characters must look like they come from the same original typeface as the reference.',
+        cfg.refRules?.en.length ? 'Construction notes on the reference — apply them across ALL characters, not just one or two. The reference image itself is the authority: if a note disagrees with what the image shows, follow the image:\n' + cfg.refRules.en.map(r => '- ' + r).join('\n') : '',
+        'Do NOT copy the reference\'s words, layout or decorations, and do not add elements the reference does not have.',
+        `TEXT LOCK: ${glyphLockEn(cfg.text.replace(/\n+/g, ' '), cfg.lang)} ${lineSpecEn(cfg)}`,
+        subtitleEn(cfg),
+        hasColor ? colorEn(cfg) : 'Colours: follow the reference.',
+        chosenFinishLine(cfg, false),
+        cfg.note?.trim() ? `Extra request (in Chinese): ${cfg.note.trim()}` : '',
+        backgroundEn(cfg, nativeAlpha, plate),
+        NEGATIVE_EN,
+    ].filter(Boolean).join('\n');
+}
+
+export type RefineKind = 'hd' | 'variants' | 'tweak' | 'finish';
 
 /** 同款變化的 4 個方向（第 1 張保持原設計） */
 export const REFINE_VARIANTS_ZH = ['保持原設計，只把比例與細節修得更好', ...VARIANT_ZH.slice(1)];
@@ -315,10 +362,32 @@ const REFINE_VARIANTS_EN = ['keep the design as is, only refine proportions and 
  * @param changes tweak 用：使用者要改的地方（中文句子）
  */
 /** @param boardCell 參考圖是 2×2 提案板時，要延伸的那一格（0 左上、1 右上、2 左下、3 右下） */
-export function compileRefineJobs(cfg: TypographyConfig, model: string, nativeAlpha: boolean, kind: RefineKind, styleId: string, changes: string[] = [], boardCell?: number): TypographyJob[] {
+export function compileRefineJobs(cfg: TypographyConfig, model: string, nativeAlpha: boolean, kind: RefineKind, styleId: string, changes: string[] = [], boardCell?: number, finish?: TypographyFinish): TypographyJob[] {
     const zh = usesChinesePrompt(modelFamily(model));
     const style = getTypographyStyle(styleId);
     const plate = pickLumaPlate(cfg, style ? [style] : []);
+    if (kind === 'finish' && finish) {
+        const deep = finish.depth !== 'flat';
+        return [{ ref: 'pick', styleId, prompt: (zh ? [
+            '附上的參考圖是使用者選定的原創標準字。把它做成下方指定的外觀，字形完全不變：每一筆的形狀、粗細、位置、連接方式，以及字距、行距與排列，都要和參考圖一模一樣；只改變表面的顏色、材質與立體效果。',
+            boardCell !== undefined && `參考圖是 2×2 四格提案板：只取【${['左上', '右上', '左下', '右下'][boardCell]}】那一格的字標，做成畫面中唯一一個完整字標，其他三格不要出現。`,
+            finishTaskZh(cfg, finish),
+            `文字內容必須是：${glyphLockZh(cfg.text.replace(/\n+/g, ' '), cfg.lang)}`,
+            subtitleZh(cfg),
+            '正視圖，字標置中、完整入鏡。',
+            backgroundZh(cfg, nativeAlpha, plate) + (deep ? '（立體厚度屬於字標本身，但不要在背景上畫投影。）' : ''),
+            NEGATIVE_ZH,
+        ] : [
+            'The attached image is the original logotype the user picked. Give it the finish described below while keeping the lettering IDENTICAL: every stroke\'s shape, weight, position and joins, plus the spacing, line breaks and layout, must match the reference exactly. Change only the surface colour, material and depth.',
+            boardCell !== undefined && `The reference is a 2×2 proposal sheet: use ONLY the ${['top-left', 'top-right', 'bottom-left', 'bottom-right'][boardCell]} logotype as the single logotype in the image; the other three cells must not appear.`,
+            finishTaskEn(cfg, finish),
+            `TEXT LOCK: ${glyphLockEn(cfg.text.replace(/\n+/g, ' '), cfg.lang)}`,
+            subtitleEn(cfg),
+            'Front view, logotype centred and fully in frame.',
+            backgroundEn(cfg, nativeAlpha, plate) + (deep ? ' (The 3D depth belongs to the letters; do not cast a shadow onto the background.)' : ''),
+            'Avoid: changing letter shapes, typos, Simplified Chinese, extra words, gibberish, watermark, signature, border, mockup, photo, scenery, busy background.',
+        ]).filter(Boolean).join('\n') }];
+    }
     const colorKept = !changes.some(c => c.includes('配色'));
     const build = (task: string) => zh
         ? [

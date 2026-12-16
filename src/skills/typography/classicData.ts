@@ -115,39 +115,6 @@ export const CLASSIC_STYLES: Record<string, ClassicStyleData> = {
             "en": "smooth, unbroken joins between characters, sweeping strokes extended with soft curling flourishes, beautiful lines with a free, literary spirit"
         }
     },
-    "minimal-sans": {
-        "name": "極簡無襯線",
-        "skeleton": {
-            "zh": "比現代黑體更瘦更輕的極簡無襯線骨架，字形方正，重心穩定",
-            "en": "an ultra-light minimal sans-serif skeleton, thinner than standard gothic, square and stable proportions"
-        },
-        "strokeMods": {
-            "zh": "筆畫粗細完全一致，刻意拉開字距，轉角俐落，去掉所有多餘筆鋒，呈現大量留白的簡淨感",
-            "en": "perfectly uniform stroke weight, generous tracking, crisp corners, all decorative stroke terminals removed, airy and clean"
-        }
-    },
-    "cut-corner": {
-        "name": "切角粗黑",
-        "skeleton": {
-            "zh": "粗壯方正的黑體骨架，字面飽滿",
-            "en": "a heavy, square, full-bodied gothic skeleton"
-        },
-        "strokeMods": {
-            "zh": "所有筆畫的轉角與末端統一做 45 度切角，橫豎粗細一致，字距緊湊，形成硬朗現代的品牌字塊",
-            "en": "every corner and stroke end is cut at a consistent 45-degree chamfer, uniform weight, tight spacing, forming a solid modern brand block"
-        }
-    },
-    "block-unit": {
-        "name": "方塊字塊",
-        "skeleton": {
-            "zh": "超粗方正黑體，字距接近零",
-            "en": "an extra-bold square gothic with near-zero spacing"
-        },
-        "strokeMods": {
-            "zh": "所有字的外輪廓對齊成一個緊密的方塊，相鄰字的橫畫延伸對齊、豎畫盡量共用，整組字讀起來像一個完整的 logo 字塊，而不是分開的單字",
-            "en": "all characters align into one tight rectangular block; neighbouring horizontals extend and align, verticals are shared where possible, so the word reads as one compact logo unit rather than separate characters"
-        }
-    },
     "geo-monoline": {
         "name": "幾何單線",
         "skeleton": {
@@ -170,29 +137,6 @@ export const CLASSIC_STYLES: Record<string, ClassicStyleData> = {
             "en": "replace 2–3 suitable components with motif shapes — e.g. a box radical becomes a solid round motif, dots become small motif circles, a grass radical becomes leaf shapes; every character stays clearly legible and the remaining strokes stay clean and geometric"
         },
         "usesMotif": true
-    },
-    "negative-cut": {
-        "name": "斷筆負空間",
-        "skeleton": {
-            "zh": "超粗字重的方正骨架",
-            "en": "an ultra-bold square skeleton"
-        },
-        "strokeMods": {
-            "zh": "在筆畫上做統一角度的斜切斷口，斷口留白；在較粗的筆畫內挖出小圓孔或意象形狀的負空間，形成第二層圖形",
-            "en": "consistent diagonal cuts break the strokes with white gaps; small round or motif-shaped negative-space holes are cut into the thickest strokes as a second graphic layer"
-        },
-        "usesMotif": true
-    },
-    "inline": {
-        "name": "內線字",
-        "skeleton": {
-            "zh": "粗壯的圓角黑體骨架",
-            "en": "a bold rounded gothic skeleton"
-        },
-        "strokeMods": {
-            "zh": "每一筆的中央都有一條連續的細白內線沿著筆畫走，內線寬度一致、轉角平順，像霓虹管或賽道",
-            "en": "a single continuous thin white inline runs through the centre of every stroke, even width and smooth turns, like a neon tube or race track"
-        }
     },
     "pixel-grid": {
         "name": "像素格",
@@ -271,17 +215,6 @@ export const CLASSIC_STYLES: Record<string, ClassicStyleData> = {
             "en": "characters are joined by flowing curved pen strokes like a single-stroke signature, even line weight, each character still readable"
         }
     },
-    "marker-hand": {
-        "name": "手寫麥克筆",
-        "skeleton": {
-            "zh": "圓頭麥克筆手寫骨架，字形略有大小與高低起伏",
-            "en": "a round-tip marker handwriting skeleton with slight size and baseline bounce"
-        },
-        "strokeMods": {
-            "zh": "筆畫粗細一致、末端圓潤，帶一點手寫的不完美但整體平衡，點畫可以改成小愛心或小星星",
-            "en": "even stroke weight with rounded ends, a touch of handwritten imperfection but balanced overall; dots may become tiny hearts or stars"
-        }
-    },
     "rounded-pop": {
         "name": "圓體普普",
         "skeleton": {
@@ -348,39 +281,6 @@ export const CLASSIC_STYLES: Record<string, ClassicStyleData> = {
         "effects": {
             "zh": "燈管發出明亮的色光，外圍有柔和光暈，光暈只在字的周圍，不擴散到整個畫面",
             "en": "tubes glow brightly with a soft halo that stays close to the letters and does not wash over the whole image"
-        }
-    },
-    "mecha-sharp": {
-        "name": "機甲尖銳",
-        "skeleton": {
-            "zh": "大塊黑色幾何結構的尖銳骨架",
-            "en": "a sharp skeleton made of large solid geometric blocks"
-        },
-        "strokeMods": {
-            "zh": "筆畫內部用白色負空間切割出細長切口，加入向右延伸的超長橫筆、銳利三角收筆、斜向連接與局部懸挑結構，冷峻精準有未來感",
-            "en": "thin white negative-space slits cut inside the strokes, an extra-long horizontal extending to the right, sharp triangular terminals, diagonal connectors and cantilevered parts — cold, precise and futuristic"
-        }
-    },
-    "circuit": {
-        "name": "電路線路",
-        "skeleton": {
-            "zh": "等寬直角的線性骨架",
-            "en": "an even, right-angled linear skeleton"
-        },
-        "strokeMods": {
-            "zh": "筆畫只走水平、垂直與 45 度，末端變成小圓形節點，少數筆畫延伸出去成為電路走線",
-            "en": "strokes run only horizontal, vertical or at 45 degrees, ends become small round nodes, a few strokes extend outward as circuit traces"
-        }
-    },
-    "showa-retro": {
-        "name": "昭和復古",
-        "skeleton": {
-            "zh": "昭和時期招牌風格的粗圓骨架，字形略扁",
-            "en": "a Showa-era signboard style bold rounded skeleton, slightly wide"
-        },
-        "strokeMods": {
-            "zh": "橫畫向外拉長延伸，部分筆畫末端捲成小圓圈，豎筆略帶弧度，有懷舊喫茶店招牌的味道",
-            "en": "horizontals stretch outward, some stroke ends curl into small loops, verticals slightly curved, like a nostalgic Japanese kissaten sign"
         }
     },
     "art-deco": {
